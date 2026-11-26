@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::text::{is_hidden, is_plain, one_line};
+use crate::text::plain_text;
 
 /// The most steps a list keeps.
 pub const MAX_STEPS: usize = 100;
@@ -157,11 +157,7 @@ impl TaskList {
 /// A step's text as a list keeps it: one line, with no control character and no hidden one
 /// (a direction mark, an invisible character), trimmed and cut to `MAX_STEP_TEXT` characters.
 pub fn step_text(text: &str) -> String {
-    let plain: String = text
-        .chars()
-        .filter(|&c| !is_hidden(c) && (c.is_whitespace() || is_plain(c)))
-        .collect();
-    one_line(&plain).chars().take(MAX_STEP_TEXT).collect()
+    plain_text(text, MAX_STEP_TEXT)
 }
 
 /// An active wording as kept: none when it is empty.

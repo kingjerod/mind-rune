@@ -1,0 +1,20 @@
+{
+  "format": 1,
+  "name": "Harbour",
+  "author": "alex",
+  "base": "dark",
+  "colors": {
+    "window.background": "#0f1720",
+    "tile.background": "#17212c",
+    "foreground": "#d8e1ea",
+    "accent": "#3d7fd9",
+    "button.background": "#2a64c8",
+    "button.foreground": "#ffffff",
+    "button.secondaryBackground": "#243242",
+    "status.readyBackground": "#2f6fdb",
+    "status.readyForeground": "#ffffff",
+    "status.needsInputBackground": "#f0a030",
+    "status.needsInputForeground": "#1b1305",
+    "syntax.keyword": "#c792ea"
+  }
+}

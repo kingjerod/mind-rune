@@ -9,28 +9,33 @@
 use rune::{El, RichStyle, TextEdit, TextStyle, col, text_input};
 use rune_kit::Kit;
 
+use crate::theme::Look;
+
 /// The space between the field's edge and its text.
 pub const PAD: f32 = 8.0;
 
-/// The height of a line of text: the kit's `13 * 1.35`, rounded to half a point.
-pub const LINE_HEIGHT: f32 = 17.5;
+/// The height of a line of text: the kit's `13 * 1.35` for its 13-point text, here the size of
+/// `kit`'s text times 1.35, rounded to half a point.
+pub fn line_height(kit: &Kit) -> f32 {
+    (kit.ty.ui.size * 1.35 * 2.0).round() / 2.0
+}
 
 /// The type of the field's text and placeholder.
 pub fn style(kit: &Kit) -> TextStyle {
     TextStyle {
-        line_height: LINE_HEIGHT,
+        line_height: line_height(kit),
         ..kit.ty.ui
     }
 }
 
 /// The field keyed `mr-input` showing `edit`, `lines.0` lines tall at least, growing with each
 /// wrapped line up to `lines.1`, then scrolling inside with the caret kept in view after each
-/// key; its height springs on the kit's control motion. The editor inside, keyed `input` in a
-/// viewport keyed `scroll`, is named `label` (else `placeholder`) for assistive technology and
-/// gets its handlers from `handlers`, unless `disabled`: then it takes none and the field is
-/// dimmed.
+/// key; its height springs on the kit's control motion. Its fill, its text and its caret are
+/// the look's `input`. The editor inside, keyed `input` in a viewport keyed `scroll`, is named
+/// `label` (else `placeholder`) for assistive technology and gets its handlers from `handlers`,
+/// unless `disabled`: then it takes none and the field is dimmed.
 pub fn field(
-    kit: &Kit,
+    look: &Look,
     edit: &TextEdit,
     placeholder: &str,
     label: &str,
@@ -38,15 +43,14 @@ pub fn field(
     disabled: bool,
     handlers: impl FnOnce(El) -> El,
 ) -> El {
-    let c = &kit.c;
     let name = if label.is_empty() { placeholder } else { label };
-    let mut editor = text_input(edit, style(kit))
+    let mut editor = text_input(edit, style(look))
         .key("input")
         .w_full()
-        .color(c.text_base)
-        .rich_style(rich_style(kit))
-        .placeholder(placeholder.to_owned(), c.text_faint)
-        .caret(c.text_base, kit.selection());
+        .color(look.input.ink)
+        .rich_style(rich_style(look))
+        .placeholder(placeholder.to_owned(), look.c.text_faint)
+        .caret(look.input.ink, look.selection());
     if !name.is_empty() {
         editor = editor.label(name);
     }
@@ -59,7 +63,7 @@ pub fn field(
         .padding(PAD)
         .child(rune::auto_grow(editor, lines.0, lines.1))
         .w_full();
-    dress(kit, shell, disabled, edit.focused && !disabled).key("mr-input")
+    dress(look, shell, disabled, edit.focused && !disabled).key("mr-input")
 }
 
 /// The kit's colours for links, code, quotes and list markers in a field (its private
@@ -77,21 +81,22 @@ fn rich_style(kit: &Kit) -> RichStyle {
 }
 
 /// The kit's field shell (its private `shell`, for a field that is never invalid nor forced to
-/// a state): the base fill and the input elevation, a hover tint, a 1 point focus ring just
-/// inside the box in place of the shadow, and dimming when disabled.
-fn dress(kit: &Kit, e: El, disabled: bool, focused: bool) -> El {
-    let c = &kit.c;
+/// a state): the look's input fill in place of the kit's base fill, the input elevation, a
+/// hover tint, a 1 point focus ring just inside the box in place of the shadow, and dimming
+/// when disabled.
+fn dress(look: &Look, e: El, disabled: bool, focused: bool) -> El {
+    let c = &look.c;
     let e = e
-        .radius(kit.radius.md)
-        .fill(c.bg_base)
-        .token_motion(kit.motion.control);
+        .radius(look.radius.md)
+        .fill(look.input.fill)
+        .token_motion(look.motion.control);
     if disabled {
-        return shadows(kit, e).layer_opacity(0.5);
+        return shadows(look, e).layer_opacity(0.5);
     }
     if focused {
         return e.outline(1.0, -1.0, c.border_focus);
     }
-    shadows(kit, e).hover(c.hover)
+    shadows(look, e).hover(c.hover)
 }
 
 /// The input elevation's shadows on `e` (the kit's private `shadows`).

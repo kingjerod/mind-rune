@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use mr_agent::{ToolDetail, ToolOutcome};
 use mr_core::{
@@ -23,6 +24,7 @@ use rune_theme_opencode::icons::{
 };
 
 use crate::glue::{self, QuestionDraft, SessionView, Ui};
+use crate::theme::{self, Look};
 use crate::view::requests;
 
 /// The space below each row's content, inside the row. None goes above it, so a streaming
@@ -55,8 +57,10 @@ const PICTURE_RADIUS: f32 = 6.0;
 /// The size of the icon in a slot that waits for its picture.
 const PICTURE_ICON: f32 = 24.0;
 
-/// The height of a thinking or tool line.
-const LINE_HEIGHT: f32 = 28.0;
+/// The height of a thinking or tool line drawn in `kit`.
+fn line_height(kit: &Kit) -> f32 {
+    theme::grown(kit, 28.0)
+}
 
 /// The size of a line's icon, spinner and marks.
 const LINE_ICON: f32 = 14.0;
@@ -95,7 +99,7 @@ fn toggle_key(id: ItemId) -> String {
 }
 
 /// One item of `key`'s session as a row keyed `mr-item-{id}`, its spacing as padding inside it.
-pub fn row(ui: &Ui, key: SessionKey, item: &Item, kit: &'static Kit) -> El {
+pub fn row(ui: &Ui, key: SessionKey, item: &Item, look: &Arc<Look>) -> El {
     let id = item.id;
     let view = glue::view_of(ui, key);
     let folds = matches!(item.body, ItemBody::Thinking { .. } | ItemBody::Tools(_));
@@ -113,7 +117,7 @@ pub fn row(ui: &Ui, key: SessionKey, item: &Item, kit: &'static Kit) -> El {
                 files,
             };
             (
-                Some(user_message(&ui.thumbs, key, id, sent, whole, kit)),
+                Some(user_message(&ui.thumbs, key, id, sent, whole, look)),
                 ROW_PAD_BOTTOM,
             )
         }
@@ -121,25 +125,25 @@ pub fn row(ui: &Ui, key: SessionKey, item: &Item, kit: &'static Kit) -> El {
             markdown,
             streaming,
         } => (
-            Some(reply(key, id, markdown, *streaming, kit)),
+            Some(reply(key, id, markdown, *streaming, look)),
             ROW_PAD_BOTTOM,
         ),
         ItemBody::Thinking { text, time, .. } => {
             let open = view.toggled.contains(&id);
             (
-                Some(thinking(key, id, text, *time, open, kit)),
+                Some(thinking(key, id, text, *time, open, look)),
                 LINE_PAD_BOTTOM,
             )
         }
-        ItemBody::Tools(group) => (Some(tools(view, key, id, group, kit)), LINE_PAD_BOTTOM),
+        ItemBody::Tools(group) => (Some(tools(view, key, id, group, look)), LINE_PAD_BOTTOM),
         ItemBody::Notice { kind, text } => {
             let restart = offers_restart(ui, key, item);
             (
-                Some(notice(key, id, *kind, text, restart, kit)),
+                Some(notice(key, id, *kind, text, restart, look)),
                 ROW_PAD_BOTTOM,
             )
         }
-        ItemBody::Request { .. } => (Some(requests::card(ui, key, item, kit)), ROW_PAD_BOTTOM),
+        ItemBody::Request { .. } => (Some(requests::card(ui, key, item, look)), ROW_PAD_BOTTOM),
     };
     // `toggle_path` names the chain of keys from the conversation down to a row's toggle: a
     // keyed element added between this row and its toggle, or above it, must go there too, or
@@ -152,7 +156,7 @@ pub fn row(ui: &Ui, key: SessionKey, item: &Item, kit: &'static Kit) -> El {
         .children(content);
     // A row that opens and shuts glides like a disclosure, not at a stream's pace.
     if folds {
-        r.fold_glide(kit.motion.disclosure)
+        r.fold_glide(look.motion.disclosure)
     } else {
         r
     }
@@ -165,6 +169,8 @@ struct RowVersion {
     /// The key number of the session the conversation belongs to: each session has its own
     /// ids and stamps.
     session: u64,
+    /// The look it is drawn in (`Look::id`).
+    look: u64,
     /// The session's `generation`: its items were numbered again when it went up.
     generation: u64,
     /// The item's own change stamp: its body, as every kind of row draws it.
@@ -184,12 +190,13 @@ struct RowVersion {
     pictures: Vec<Option<[u32; 2]>>,
 }
 
-/// The version of the row of `item`, of `key`'s session. A kind of row that reads anything else
-/// from `Ui` or the session adds it here.
-pub fn version(ui: &Ui, key: SessionKey, item: &Item) -> impl Hash + use<> {
+/// The version of the row of `item`, of `key`'s session, drawn in `look`. A kind of row that
+/// reads anything else from `Ui` or the session adds it here.
+pub fn version(ui: &Ui, key: SessionKey, item: &Item, look: &Look) -> impl Hash + use<> {
     let view = glue::view_of(ui, key);
     RowVersion {
         session: key.0,
+        look: look.id,
         generation: ui
             .app
             .sessions
@@ -239,7 +246,7 @@ fn user_message(
     id: ItemId,
     sent: Sent<'_>,
     whole: bool,
-    kit: &Kit,
+    look: &Look,
 ) -> El {
     let Sent {
         text: message,
@@ -250,27 +257,27 @@ fn user_message(
     let shown = clipped(message, whole, &mut cut);
     let words = text(shown.to_owned())
         .key(format!("mr-user-{}", id.0))
-        .font(kit.ty.body)
-        .color(kit.c.text_base)
+        .font(look.ty.body)
+        .color(look.user_message.ink)
         .wrap()
         .selectable(true);
-    let more = cut.map(|lines| show_all(key, id, lines, kit));
+    let more = cut.map(|lines| show_all(key, id, lines, look));
     let bubble = if shown_pictures.is_empty() && files.is_empty() && more.is_none() {
         words.max_w(USER_MAX_WIDTH)
     } else {
         col()
             .max_w(USER_MAX_WIDTH)
             .gap(4.0)
-            .children(pictures(thumbs, key, id, shown_pictures, kit))
+            .children(pictures(thumbs, key, id, shown_pictures, look))
             .children((!message.is_empty()).then_some(words))
             .children(more)
-            .children(files_line(id, files, kit))
+            .children(files_line(id, files, look))
     };
     let bubble = bubble
         .px(14.0)
         .py(10.0)
-        .radius(kit.radius.xl)
-        .fill(kit.c.layer_02);
+        .radius(look.radius.xl)
+        .fill(look.user_message.fill);
     rune::row().w_full().justify_end().child(bubble)
 }
 
@@ -375,18 +382,22 @@ fn files_line(id: ItemId, files: &[PathBuf], kit: &Kit) -> Option<El> {
 
 /// Claude's reply: Markdown over the whole text so far, each finished code block with a copy
 /// button, and once the reply has finished, a copy button for its source beneath it.
-fn reply(key: SessionKey, id: ItemId, markdown: &str, streaming: bool, kit: &'static Kit) -> El {
+fn reply(key: SessionKey, id: ItemId, markdown: &str, streaming: bool, look: &Arc<Look>) -> El {
     let body = Markdown::new(markdown)
+        .style(look.markdown.clone())
         .streaming(streaming)
         .selectable(true)
-        .code_frame(move |card, frame| code_block(key, id, card, frame, kit))
-        .build(kit)
+        .code_frame({
+            let look = Arc::clone(look);
+            move |card, frame| code_block(key, id, card, frame, &look)
+        })
+        .build(look)
         .key(format!("mr-reply-{}", id.0))
         .w_full();
     if streaming {
         return body;
     }
-    let copy = IconButton::new(kit.glyph.copy)
+    let copy = IconButton::new(look.glyph.copy)
         .variant(IconButtonVariant::GhostMuted)
         .help("Copy")
         .on_press_tx(move |ui: &mut Ui, tx| {
@@ -396,7 +407,7 @@ fn reply(key: SessionKey, id: ItemId, markdown: &str, streaming: bool, kit: &'st
                 tx.copy(markdown.clone());
             }
         })
-        .build(kit)
+        .build(look)
         .key(format!("mr-copy-{}", id.0));
     col()
         .w_full()
@@ -473,15 +484,15 @@ fn thinking(
 /// starts open once one of its calls has an outcome, and every other family closed. Before
 /// that an edit may be waiting for permission, and its card shows the diff. Closed details
 /// are not built.
-fn tools(view: &SessionView, key: SessionKey, id: ItemId, group: &ToolGroup, kit: &Kit) -> El {
+fn tools(view: &SessionView, key: SessionKey, id: ItemId, group: &ToolGroup, look: &Look) -> El {
     let open = starts_open(group) != view.toggled.contains(&id);
     let status = if group.running() {
-        Some(spinner(kit).key(format!("mr-running-{}", id.0)))
+        Some(spinner(look).key(format!("mr-running-{}", id.0)))
     } else if group.failed() {
         Some(
             icon(&WARNING, LINE_ICON)
                 .key(format!("mr-failed-{}", id.0))
-                .color(kit.c.danger.fg)
+                .color(look.c.danger.fg)
                 .role("img")
                 .label("Failed"),
         )
@@ -491,7 +502,7 @@ fn tools(view: &SessionView, key: SessionKey, id: ItemId, group: &ToolGroup, kit
     let summary = group.summary();
     let icon = family_icon(group.family);
     if !open {
-        return line(key, id, icon, &summary, status, Some(false), None, kit);
+        return line(key, id, icon, &summary, status, Some(false), None, look);
     }
     let whole = view.whole.contains(&id);
     let mut hidden: Option<usize> = None;
@@ -503,7 +514,7 @@ fn tools(view: &SessionView, key: SessionKey, id: ItemId, group: &ToolGroup, kit
         .pb(10.0)
         .gap(10.0);
     for (n, call) in group.calls.iter().enumerate() {
-        let shown = call_details(kit, &call.detail, call.outcome.as_ref(), whole);
+        let shown = call_details(look, &call.detail, call.outcome.as_ref(), whole);
         if let Some(lines) = shown.cut {
             hidden = Some(hidden.unwrap_or(0) + lines);
         }
@@ -511,7 +522,7 @@ fn tools(view: &SessionView, key: SessionKey, id: ItemId, group: &ToolGroup, kit
     }
     // On the line, not under the output: the line is on screen the moment the details start
     // to open, and stays put while they glide open beneath it.
-    let action = hidden.map(|lines| show_all(key, id, lines, kit));
+    let action = hidden.map(|lines| show_all(key, id, lines, look));
     col()
         .w_full()
         .child(line(
@@ -522,7 +533,7 @@ fn tools(view: &SessionView, key: SessionKey, id: ItemId, group: &ToolGroup, kit
             status,
             Some(true),
             action,
-            kit,
+            look,
         ))
         .child(details)
 }
@@ -557,7 +568,7 @@ pub struct CallDetails {
 /// [`OUTPUT_LINES`] lines and [`OUTPUT_CHARS`] characters unless `whole`; the caller offers
 /// [`show_all`] when anything was cut. Only the shown part is laid out.
 pub fn call_details(
-    kit: &Kit,
+    look: &Look,
     detail: &ToolDetail,
     outcome: Option<&ToolOutcome>,
     whole: bool,
@@ -567,15 +578,15 @@ pub fn call_details(
     let failed = matches!(outcome, Some(ToolOutcome::Failed { .. }));
     let output_shown = match detail {
         ToolDetail::FileRead { path } => {
-            c = c.child(mono(path, kit.c.text_muted, kit));
+            c = c.child(mono(path, look.c.text_muted, look));
             failed
         }
         ToolDetail::Search { query } => {
-            c = c.child(mono(query, kit.c.text_base, kit));
+            c = c.child(mono(query, look.c.text_base, look));
             true
         }
         ToolDetail::Command { command } => {
-            c = c.child(mono(command, kit.c.text_base, kit).selectable(true));
+            c = c.child(mono(command, look.c.text_base, look).selectable(true));
             true
         }
         ToolDetail::FileEdit {
@@ -584,14 +595,15 @@ pub fn call_details(
             new_text,
         } => {
             let (added, removed) = line_counts(old_text, new_text);
-            c = c.child(file_head(path, added, Some(removed), kit));
+            c = c.child(file_head(path, added, Some(removed), look));
             let diff = unified_diff(old_text, new_text);
             let shown = clipped(&diff, whole, &mut cut);
             if !shown.is_empty() {
                 c = c.child(
                     Markdown::new(fenced("diff", shown))
+                        .style(look.markdown.clone())
                         .selectable(true)
-                        .build(kit)
+                        .build(look)
                         .key("mr-diff")
                         .w_full(),
                 );
@@ -599,16 +611,16 @@ pub fn call_details(
             failed
         }
         ToolDetail::FileWrite { path, content } => {
-            c = c.child(file_head(path, content.lines().count(), None, kit));
+            c = c.child(file_head(path, content.lines().count(), None, look));
             let shown = clipped(content, whole, &mut cut);
             if !shown.is_empty() {
-                c = c.child(output_box(shown, kit.c.text_base, kit));
+                c = c.child(output_box(shown, look.code.ink, look));
             }
             failed
         }
         ToolDetail::Other { input_json } => {
             let shown = clipped(input_json, whole, &mut cut);
-            c = c.child(output_box(shown, kit.c.text_muted, kit));
+            c = c.child(output_box(shown, look.c.text_muted, look));
             true
         }
     };
@@ -620,12 +632,12 @@ pub fn call_details(
     };
     if let Some(output) = output.filter(|o| !o.trim().is_empty()) {
         let ink = if failed {
-            kit.c.danger.fg
+            look.c.danger.fg
         } else {
-            kit.c.text_base
+            look.code.ink
         };
         let shown = clipped(output, whole, &mut cut);
-        c = c.child(output_box(shown, ink, kit).key("mr-output"));
+        c = c.child(output_box(shown, ink, look).key("mr-output"));
     }
     CallDetails { el: c, cut }
 }
@@ -752,7 +764,7 @@ fn line(
 ) -> El {
     let mut r = rune::row()
         .w_full()
-        .h(LINE_HEIGHT)
+        .h(line_height(kit))
         .gap(8.0)
         .center_y()
         .child(icon(glyph, LINE_ICON).color(kit.c.icon_muted).a11y_hidden())
@@ -872,15 +884,15 @@ fn mono(words: &str, ink: Color, kit: &Kit) -> El {
 
 /// Tool output or file content: monospace, selectable, in a filled box. Trailing line breaks
 /// are left out, so the box ends at its last line.
-fn output_box(output: &str, ink: Color, kit: &Kit) -> El {
+fn output_box(output: &str, ink: Color, look: &Look) -> El {
     col()
         .w_full()
         .px(10.0)
         .py(8.0)
-        .radius(kit.radius.md)
-        .fill(kit.c.layer_01)
-        .border(0.5, kit.c.border_muted)
-        .child(mono(output.trim_end_matches('\n'), ink, kit).selectable(true))
+        .radius(look.radius.md)
+        .fill(look.code.fill)
+        .border(0.5, look.c.border_muted)
+        .child(mono(output.trim_end_matches('\n'), ink, look).selectable(true))
 }
 
 #[cfg(test)]

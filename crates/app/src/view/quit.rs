@@ -55,7 +55,7 @@ pub fn question(ui: &Ui, kit: &Kit, layer: &mut Vec<El>) {
     // 16 points of its own.
     let said = text(words(ui.app.busy()))
         .key("mr-quit-words")
-        .font(kit.ty.ui.lh(20.0))
+        .font(kit.ty.ui)
         .color(kit.c.text_muted)
         .wrap()
         .w_full()

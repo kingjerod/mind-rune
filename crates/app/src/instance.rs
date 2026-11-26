@@ -11,10 +11,12 @@ use std::time::Duration;
 /// What a copy launched later asks of the running one. Its `Debug` never shows the token.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Ask {
-    /// Show the window; with a folder, open a new session there.
+    /// Show the window; with a folder, open a new session there; with `default_theme`, wear the
+    /// built-in themes for the rest of the run, as `--default-theme` does.
     Show {
         token: Option<String>,
         folder: Option<PathBuf>,
+        default_theme: bool,
     },
     Quit,
 }
@@ -22,10 +24,15 @@ pub enum Ask {
 impl fmt::Debug for Ask {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Ask::Show { token, folder } => f
+            Ask::Show {
+                token,
+                folder,
+                default_theme,
+            } => f
                 .debug_struct("Show")
                 .field("token", &token.as_ref().map(|_| "hidden"))
                 .field("folder", folder)
+                .field("default_theme", default_theme)
                 .finish(),
             Ask::Quit => f.write_str("Quit"),
         }
@@ -113,16 +120,25 @@ pub fn lock_path(dir: &Path) -> PathBuf {
 }
 
 /// One line of JSON, no line break inside. A folder that is not valid UTF-8 is left out.
+/// `default_theme` is written only when it is asked for, so a show without it is the line an
+/// older copy wrote.
 pub fn encode(ask: &Ask) -> String {
     let mut line = serde_json::Map::new();
     match ask {
-        Ask::Show { token, folder } => {
+        Ask::Show {
+            token,
+            folder,
+            default_theme,
+        } => {
             line.insert("ask".into(), "show".into());
             if let Some(token) = token {
                 line.insert("token".into(), token.as_str().into());
             }
             if let Some(folder) = folder.as_deref().and_then(Path::to_str) {
                 line.insert("folder".into(), folder.into());
+            }
+            if *default_theme {
+                line.insert("default_theme".into(), true.into());
             }
         }
         Ask::Quit => {
@@ -134,7 +150,8 @@ pub fn encode(ask: &Ask) -> String {
 
 /// The ask in `line`, which is one JSON object with nothing in it but what [`encode`] writes:
 /// an `ask` of `show`, with a [token](is_token) and an absolute `folder` when there are any,
-/// or of `quit`.
+/// and `default_theme` as `true` or `false` (left out, as an older copy writes it, it is
+/// false), or of `quit`.
 pub fn decode(line: &str) -> Option<Ask> {
     let serde_json::Value::Object(mut fields) = serde_json::from_str(line).ok()? else {
         return None;
@@ -162,7 +179,16 @@ pub fn decode(line: &str) -> Option<Ask> {
             if folder.as_ref().is_some_and(|folder| !folder.is_absolute()) {
                 return None;
             }
-            Ask::Show { token, folder }
+            let default_theme = match fields.remove("default_theme") {
+                None => false,
+                Some(serde_json::Value::Bool(asked)) => asked,
+                Some(_) => return None,
+            };
+            Ask::Show {
+                token,
+                folder,
+                default_theme,
+            }
         }
         "quit" => Ask::Quit,
         _ => return None,
@@ -438,6 +464,7 @@ mod tests {
         Ask::Show {
             token: Some(token.into()),
             folder: Some(folder.into()),
+            default_theme: false,
         }
     }
 
@@ -453,6 +480,7 @@ mod tests {
         let ask = Ask::Show {
             token: None,
             folder: None,
+            default_theme: false,
         };
         assert_eq!(tell(&dir, &ask).unwrap(), Told::Ok);
         assert_eq!(received.recv_timeout(ANSWER_WAIT).unwrap(), ask);
@@ -479,6 +507,7 @@ mod tests {
         let show = Ask::Show {
             token: None,
             folder: None,
+            default_theme: false,
         };
         assert_eq!(tell(dir.path(), &show).unwrap(), Told::Ok);
     }
@@ -505,6 +534,7 @@ mod tests {
         let show = Ask::Show {
             token: None,
             folder: None,
+            default_theme: false,
         };
         let started = Instant::now();
         assert_eq!(tell(dir.path(), &show).unwrap(), Told::Ok);
@@ -606,6 +636,7 @@ mod tests {
         let show = Ask::Show {
             token: None,
             folder: None,
+            default_theme: false,
         };
         assert!(tell(dir.path(), &show).is_err());
         copy.join().unwrap();
@@ -664,16 +695,24 @@ mod tests {
             Ask::Show {
                 token: None,
                 folder: None,
+                default_theme: false,
             },
             Ask::Show {
                 token: Some("token-1".into()),
                 folder: None,
+                default_theme: false,
             },
             Ask::Show {
                 token: None,
                 folder: Some("/home/alex/a\nb".into()),
+                default_theme: false,
             },
             show("token-1", "/home/alex/my \"notes\""),
+            Ask::Show {
+                token: None,
+                folder: Some("/home/alex".into()),
+                default_theme: true,
+            },
             Ask::Quit,
         ];
         for ask in asks {
@@ -685,7 +724,8 @@ mod tests {
         assert_eq!(
             encode(&Ask::Show {
                 token: None,
-                folder: None
+                folder: None,
+                default_theme: false,
             }),
             r#"{"ask":"show"}"#
         );
@@ -701,12 +741,41 @@ mod tests {
             r#"{"ask":"show","token":"a b"}"#,
             r#"{"ask":"show","token":"é"}"#,
             r#"{"ask":"show","folder":"/home/alex/a\u0000b"}"#,
+            r#"{"ask":"show","default_theme":1}"#,
+            r#"{"ask":"show","default_theme":"true"}"#,
+            r#"{"ask":"quit","default_theme":true}"#,
             "[]",
             "show",
             "",
         ] {
             assert_eq!(decode(rubbish), None, "{rubbish}");
         }
+    }
+
+    #[test]
+    fn a_show_without_the_built_in_themes_is_written_as_before_and_read_as_not_asking() {
+        let plain = Ask::Show {
+            token: None,
+            folder: None,
+            default_theme: false,
+        };
+        assert_eq!(
+            encode(&plain),
+            r#"{"ask":"show"}"#,
+            "as an older copy wrote it"
+        );
+        assert_eq!(decode(r#"{"ask":"show"}"#), Some(plain));
+        let asked = Ask::Show {
+            token: None,
+            folder: None,
+            default_theme: true,
+        };
+        assert_eq!(encode(&asked), r#"{"ask":"show","default_theme":true}"#);
+        assert_eq!(decode(&encode(&asked)), Some(asked));
+        assert_eq!(
+            decode(r#"{"ask":"show","default_theme":false}"#),
+            decode(r#"{"ask":"show"}"#)
+        );
     }
 
     #[test]

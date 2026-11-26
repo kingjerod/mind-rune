@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "MindRune theme",
+  "description": "A theme file of MindRune: the colours that differ from a built-in theme. Every field may be left out. Fields and keys this schema does not name are allowed: the app keeps them and ignores them. See themes.md beside this file.",
+  "type": "object",
+  "properties": {
+    "format": {
+      "description": "The version of the format the file was written for, a whole number: 1. It stays 1 for as long as changes only add keys. A whole number of 0 or more is read in any JSON spelling (2 and 2.0 are both 2); a higher one is still read; anything else is read as 1. The app writes back the value the file had, and never lowers it; the value is kept, its spelling may not be (2.00 is written 2.0).",
+      "type": "integer",
+      "minimum": 0
+    },
+    "name": {
+      "description": "What the list of themes shows. At most 60 characters are kept, as plain text on one line. Without one, the theme takes the name of its file.",
+      "type": "string"
+    },
+    "author": {
+      "description": "Who made the theme, shown beside its name. At most 60 characters are kept, as plain text on one line.",
+      "type": "string"
+    },
+    "base": {
+      "description": "The built-in theme that gives every colour the file leaves out. Without one, a file whose window.background is pale is on the light base, and any other on the dark base.",
+      "enum": [
+        "dark",
+        "light"
+      ]
+    },
+    "colors": {
+      "description": "The colours, each under its key. A value that is not a colour is skipped and its key takes its default.",
+      "type": "object",
+      "properties": {
+        "window.background": {
+          "$ref": "#/$defs/color",
+          "description": "Window. The ground of the window: the strip along the top, under the sidebar, and round the panel the tiles sit on. When left out: the built-in theme."
+        },
+        "foreground": {
+          "$ref": "#/$defs/color",
+          "description": "Text. Most writing and icons: titles, replies, labels. When left out: the built-in theme."
+        },
+        "descriptionForeground": {
+          "$ref": "#/$defs/color",
+          "description": "Quieter text. Quieter writing and icons: times, hints, details, the words in an empty field. When left out: the built-in theme."
+        },
+        "border": {
+          "$ref": "#/$defs/color",
+          "description": "Lines and edges. Lines between parts, and the edges of tiles, boxes and fields. When left out: the built-in theme."
+        },
+        "accent": {
+          "$ref": "#/$defs/color",
+          "description": "Accent. The outline of the focused tile, where a dragged tile will land, links, the tint of selected text, chosen options in a question, a switch that is on. When left out: the built-in theme. It also colours where a dragged tile or row will land, the wash over a tile while something is dropped on it, the Remote Control switches while they are on, and Remote in a tile's title bar."
+        },
+        "focusBorder": {
+          "$ref": "#/$defs/color",
+          "description": "Keyboard focus. The ring round what the keyboard is on, and the outline of the message field while it has the keyboard. When left out: follows accent."
+        },
+        "errorForeground": {
+          "$ref": "#/$defs/color",
+          "description": "Errors. Errors, Deny, a usage line from 90 percent, the tint of removed lines in a change. When left out: the built-in theme. It tints removed lines over the colour of menu.background."
+        },
+        "warningForeground": {
+          "$ref": "#/$defs/color",
+          "description": "Warnings. Warnings, a usage line from 75 percent. When left out: the built-in theme."
+        },
+        "successForeground": {
+          "$ref": "#/$defs/color",
+          "description": "Ticks and gains. Ticks in a task list, counts of added lines, the tint of added lines in a change. When left out: the built-in theme. It tints added lines over the colour of menu.background."
+        },
+        "tile.background": {
+          "$ref": "#/$defs/color",
+          "description": "Tiles and boxes. The tiles and the panel they sit on, the boxes in them, fields and the colour picker. When left out: the built-in theme. It also colours a permission request and a choice box, the fields of the When light and When dark pickers and the font fields, the chosen part of the Mode and Text size controls, the colour picker, and the ground of diagrams in replies."
+        },
+        "menu.background": {
+          "$ref": "#/$defs/color",
+          "description": "Menus and dialogs. Menus, the lists of pickers and dialogs, and more of the window. When left out: follows window.background. It also colours the frame round the message box, the Appearance screen, the header row of tables and the boxes of diagrams in replies, the ground of the added and removed lines of a change, the tracks of the Mode and Text size controls, the picture viewer's bar, a dragged tile's chip, a floating error line and the sign-in command's box."
+        },
+        "userMessage.background": {
+          "$ref": "#/$defs/color",
+          "description": "Your messages. The bubble behind each message you sent. When left out: the built-in theme."
+        },
+        "userMessage.foreground": {
+          "$ref": "#/$defs/color",
+          "description": "Text of your messages. The writing in that bubble. When left out: follows foreground."
+        },
+        "input.background": {
+          "$ref": "#/$defs/color",
+          "description": "Message box. The field you type a message in. When left out: follows tile.background."
+        },
+        "input.foreground": {
+          "$ref": "#/$defs/color",
+          "description": "Text you type. The writing and the caret in that field. When left out: follows foreground."
+        },
+        "button.background": {
+          "$ref": "#/$defs/color",
+          "description": "Strong button. The button to press first (Allow once, the first choice) and the send button. When left out: follows foreground."
+        },
+        "button.foreground": {
+          "$ref": "#/$defs/color",
+          "description": "Text on the strong button. The writing on those buttons, and the send button's arrow. When left out: the built-in theme."
+        },
+        "button.secondaryBackground": {
+          "$ref": "#/$defs/color",
+          "description": "Plainer buttons. The other buttons with a fill: Always allow, the other choices, Deny, Cancel, the Appearance screen's buttons. When left out: the built-in theme."
+        },
+        "status.readyBackground": {
+          "$ref": "#/$defs/color",
+          "description": "Ready. The title bar and the sidebar row of a session that is ready, and the tray icon's dot. When left out: the built-in theme."
+        },
+        "status.readyForeground": {
+          "$ref": "#/$defs/color",
+          "description": "Text on ready. The writing on that title bar and row. When left out: the built-in theme."
+        },
+        "status.needsInputBackground": {
+          "$ref": "#/$defs/color",
+          "description": "Needs input. The title bar, the sidebar row and the outline of the tile of a session that needs you, the edge of a request that waits for you, and the tray icon's dot. When left out: the built-in theme."
+        },
+        "status.needsInputForeground": {
+          "$ref": "#/$defs/color",
+          "description": "Text on needs input. The writing on that title bar and row. When left out: the built-in theme."
+        },
+        "code.background": {
+          "$ref": "#/$defs/color",
+          "description": "Code blocks. Code blocks in replies, and the boxes of a tool's output or a file's content. When left out: follows window.background."
+        },
+        "code.foreground": {
+          "$ref": "#/$defs/color",
+          "description": "Code. The writing in those blocks and boxes. When left out: follows foreground."
+        },
+        "syntax.keyword": {
+          "$ref": "#/$defs/color",
+          "description": "Keywords. Keywords in code. When left out: the built-in theme."
+        },
+        "syntax.string": {
+          "$ref": "#/$defs/color",
+          "description": "Strings. Strings in code. When left out: the built-in theme."
+        },
+        "syntax.number": {
+          "$ref": "#/$defs/color",
+          "description": "Numbers. Numbers in code. When left out: the built-in theme."
+        },
+        "syntax.comment": {
+          "$ref": "#/$defs/color",
+          "description": "Comments. Comments in code. When left out: the built-in theme."
+        },
+        "syntax.type": {
+          "$ref": "#/$defs/color",
+          "description": "Types. Names of types in code. When left out: the built-in theme."
+        },
+        "syntax.function": {
+          "$ref": "#/$defs/color",
+          "description": "Functions. Names of functions in code. When left out: the built-in theme."
+        },
+        "syntax.property": {
+          "$ref": "#/$defs/color",
+          "description": "Properties. Names of fields and properties in code. When left out: the built-in theme."
+        },
+        "syntax.punctuation": {
+          "$ref": "#/$defs/color",
+          "description": "Punctuation. Brackets, commas and other punctuation in code. When left out: the built-in theme."
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "color": {
+      "description": "A colour: #RGB, #RGBA, #RRGGBB or #RRGGBBAA, in either case. The alpha of window.background, tile.background and menu.background themselves is not used; a key that follows one of them takes its colour with the alpha.",
+      "type": "string",
+      "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+    }
+  }
+}

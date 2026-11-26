@@ -2,9 +2,232 @@
 
 **Commit ids in these notes, in the plans and in the rulings files are from before the first push.** On 2026-11-17, at Jerod's word, the history was squashed for that push into one commit for each plan, so the ids named here (`fe0dd63`, `622c6ba` and the rest) are not in the pushed history. On Jerod's machine the old history is kept under the ref `refs/backup/before-squash-2026-11-17` and in the file `.git/backup-before-squash-2026-11-17.bundle`; neither is pushed.
 
-Carried over from plan 1 (foundations and the Claude adapter), plan 2 (one session in a window), plan 3 (many sessions), plan 4 (tiles), the stacked tiles plan (two tiles in a column), plan 5 (the effort level, the right panel and Remote Control), plan 6 (attachments), plan 7 (running in the background, and opening a picture), plan 8 (a Deleted view, status colours and notifications) and plan 9 (a task checklist and a choice box). Everything here was found while building or reviewing those plans and deliberately left for a later plan. Read it with `docs/protocol-notes.md` before writing the next plan.
+Carried over from plan 1 (foundations and the Claude adapter), plan 2 (one session in a window), plan 3 (many sessions), plan 4 (tiles), the stacked tiles plan (two tiles in a column), plan 5 (the effort level, the right panel and Remote Control), plan 6 (attachments), plan 7 (running in the background, and opening a picture), plan 8 (a Deleted view, status colours and notifications), plan 9 (a task checklist and a choice box) and plan 10 (themes). Everything here was found while building or reviewing those plans and deliberately left for a later plan. Read it with `docs/protocol-notes.md` before writing the next plan.
 
-What plan 9 is for comes first, then Jerod's look at plan 9, then what plan 8 is for and Jerod's look at plan 8, then plan 7's section, then plan 6's, then plan 5's, then the stacked tiles plan's, then plan 4's, then plan 3's. "What plan 5 must know", among plan 4's sections, also says what the stacked tiles plan changed. From "Jerod's first look" on, the file is what plan 2 left, kept as it was; where plan 3 settled something there, an added sentence in italics says so.
+What plan 10 is for comes first, then Jerod's look at plan 10, then what plan 9 is for and Jerod's look at plan 9, then what plan 8 is for and Jerod's look at plan 8, then plan 7's section, then plan 6's, then plan 5's, then the stacked tiles plan's, then plan 4's, then plan 3's. "What plan 5 must know", among plan 4's sections, also says what the stacked tiles plan changed. From "Jerod's first look" on, the file is what plan 2 left, kept as it was; where plan 3 settled something there, an added sentence in italics says so.
+
+## What plan 10 is for
+
+Jerod asked on 2026-11-20: "You have a dark and light theme, although I see no way to switch to the light theme. There should also be a way to customize things to an extend. Buttons colors, overall window color, font choice, font size, font color etc."
+
+And in the talk that followed: "I just want options to tweak things as I see fit. The default light and dark theme are fine, but as with any good IDE you can clone those defaults and tweaks things as you see fit." Themes were to be JSON files that can be imported, exported and shared, "similar to" VS Code and the other editors, and "always backwards compatible, so as new features are added, the old themes still work, they just might be missing a color for a certain element, and it will be given the default color."
+
+The design is `docs/superpowers/specs/2026-11-20-themes-design.md`, approved by Jerod the same day. The plan is `docs/superpowers/plans/2026-11-20-themes.md`: thirteen tasks and thirteen decisions of the planner's that Jerod has not seen. Two research reports made for it are on disk and not in git, under `.superpowers/sdd/plan-10-research/`. The format, for people who make themes or a site to share them, is told in `docs/themes.md`, with a JSON Schema beside it in `docs/theme.schema.json`.
+
+After Jerod's first look the same day, a second plan, `docs/superpowers/plans/2026-11-20-appearance-window.md`, made the Appearance screen a window of its own and each font box a list of the computer's fonts; the design gained a section "Changed after the first look (2026-11-20)". See "After Jerod's first look", below.
+
+## Jerod's look at plan 10
+
+Plan 10 lets you choose whether the window is light, dark or follows the system; clone a built-in theme and change its colours in an Appearance window of its own, beside the main window, which shows each change at once; export and import themes as JSON files; and choose the text font and the code font from the fonts your computer has, and the text size. The two built-in themes look exactly as before, and with no theme chosen and the size at 13 every colour and every number the main window draws is unchanged.
+
+It is built on the branch `plan-10-themes`, cut from `main` at `b92e381`. Before the plan, the branch took the design (`414bedc`) and the plan (`6f9734c`). The tasks are 25 commits, from `e9f1e74` to `5ab1819`, fix rounds after a task's review among them; then Task 13's commit (this page, the format's page and schema, the four new scenes), then the fix wave after the whole-branch review (four commits, see "The whole-branch review of plan 10"), then the rulings file, then, at Jerod's word, four commits for the three things the last re-review had found (`27b3c7d` to `9ffae27`), reviewed in their turn. After your first look came the picker's fix (`a7c7df3`), then the Appearance window plan (`docs/superpowers/plans/2026-11-20-appearance-window.md`, committed as `2188b5c`): nine commits from `655170c` to `f7a85b9` for the window and the font lists, then one for its screenshots and words (this section among them), then five for what the whole review of that work found. Every task had its own review. Nothing is merged or pushed. `cargo test --workspace` gives 1922 passed, 0 failed, 2 ignored (the live tests, not run by any agent), and formatting and lints are clean.
+
+The rulings made while the plan ran are in `docs/superpowers/plans/2026-11-20-plan-10-rulings.md`, 39 of them, each with what it costs if it was wrong; "Changed against the plan" and "Decided and left for your word", below, sum them up. The last three (37 to 39) were found by the fix wave's re-review and fixed afterwards at Jerod's word: see "Known and left". What the Appearance window plan decided is under "Decisions of the Appearance window plan".
+
+There is no new live test: nothing in this plan talks to Claude Code. After quitting any MindRune that runs, start the window:
+
+```bash
+cargo run --release -p mindrune
+```
+
+Quit it with Ctrl+Q, with "Quit" in the tray's menu, or from another terminal:
+
+```bash
+cargo run --release -p mindrune -- --quit
+```
+
+`cargo test --workspace` writes the screenshots. The main window's two new scenes (`theme-harbour` and `theme-large`, dark and light) go to `target/snap/final`, beside the others. The Appearance window's three (`appearance`, `appearance-theme` and `appearance-picker`, dark and light) go to a folder of their own, `target/snap/final/appearance`, as `appearance-dark.png`, `appearance-theme-light.png` and so on. Neither they nor the folder are in git.
+
+### Before looking
+
+What this window will not do yet, so it is judged for what it is:
+
+- **Twelve of the design's colours are not keys yet** (decision 1). The sidebar, the hovered and selected rows, the selection, dialogs, the placeholder, the edge of the message box, the plainer buttons' text, "Deny" and the diff lines keep the colours they take from other keys or from the base theme.
+- **A font the computer lacks can only come from a settings file edited by hand.** The font lists offer only the fonts the computer has. A font named in the settings that the computer lacks is shown as chosen, and the main window draws the app's own font.
+- **Fixed-width fonts are not marked.** Both font lists hold all your fonts, so "Code font" offers fonts that are not fixed-width too.
+- **The pointer's wash, pressed states and shadows stay those of the base theme.** On a clone far from its base (a pale window on the dark base) they may hardly show.
+- **The Appearance window's place is not remembered.** Each run, it opens where your desktop puts it.
+
+And before the look itself:
+
+- **Quit any MindRune that runs first**, as for every plan.
+- **Your themes go in the themes folder**, `~/.config/mindrune/themes`. The app makes it on the first clone or import. Your appearance settings are one entry, `appearance`, in `~/.config/mindrune/prefs.json`. To start over, quit the app, remove the folder and that entry.
+- The kept test theme `crates/core/tests/fixtures/themes/format-1-harbour.json` is a dark theme named Harbour by `alex`, with twelve colours. Import it from there; do not edit it, it is held by a test.
+- The demo shows both windows without a real `claude` and without your real settings: `cargo run -p mindrune -- --demo --scene theme-harbour`, then "Appearance" (or `--scene theme-large`, the same at 16). The Appearance window's own three scenes are seen in the screenshots.
+
+### What to try in the window
+
+1. Open the Appearance window with "Appearance" at the sidebar's foot, or with Ctrl+comma. It is a window of its own, 440 by 720 points at first: move it beside the main window and resize it (it cannot be made smaller than 380 by 420). On a tiling window manager it should float. The main window stays whole: open the right panel with the context, and it stays in view while the Appearance window is open. The sessions can be clicked and typed in.
+2. Bring it forward and close it. Click the main window so the Appearance window goes behind it, then press Ctrl+comma there, or "Appearance" again: the Appearance window comes to the front. Close it with Escape, with Ctrl+comma in it, or with the close button of its title bar. Open it again: it opens on the theme the main window wears, as the screen always did, and every change you made is there. Quit and start the app again: the Appearance window opens where your desktop puts it.
+3. The mode. With your system dark, choose "Light": the main window turns light at once; "Dark" turns it dark; "System" follows the system again. The Appearance window stays in the built-in colours of your system's side whatever you choose. Then switch the system to light in your desktop's settings with each of the three chosen, and back: only "System" follows it.
+4. Clone Dark: "Dark copy" is in the list, chosen, and the main window wears it. Change one colour of each group: the window, the text, a tile, your messages, the message box, the strong and plainer buttons, ready and needs input, code and a keyword. Each shows at once in the whole main window. Each changed row has "Reset" before its swatch; "Reset" puts its default back. Clone again: "Dark copy 2".
+5. Status colours. In your clone make "Ready" blue and "Needs input" red, and press "Use this theme". Let a session finish while you are in another tile: its title bar and its sidebar row turn your blue. Get a permission request: your red. While you are in another app, the tray icon's dot takes the same two colours.
+6. Typing a colour. Click a hex text and type `#3`: nothing changes in the main window while it is half typed. Type on to `#336699`: the colour shows as soon as it is whole. Type `#0f8` and press Return: it becomes `#00ff88`. Type `nonsense` and leave the field: the old colour is back. Type a few colours, then press Escape: the whole theme is as it was when the typing began.
+7. The picker. Click a swatch: the picker opens under it, with the keyboard in its field. Drag in the field and on the hue bar: the main window follows the drag. The arrow keys move the colour; Tab goes from the field to the hue bar. Open it on a row near the bottom of the Appearance window: it opens above its swatch, never cut. Scroll the Appearance window with the picker open: it shuts. Does the picker feel right under the hand?
+8. A picked colour is solid. In your clone, open the picker on "Lines and edges" and drag to the top left corner of its field, full white: the row says `#ffffff`, and the lines of the main window are white, not a dark grey. To make a colour see-through, type its eight digits, such as `#ffffff80`, in its row. Open the picker on that row again and pick another colour: it is solid again, `ff`. A theme the first picker left with `#ffffff0d` gives `#ffffff` for full white too.
+9. "Hard to read". Set "Text" close to "Tiles and boxes": the row says "Hard to read". Nothing is refused.
+10. The way back. With that unreadable theme in use, close the Appearance window and press Ctrl+Shift+0 in the main window: the side shown goes back to its built-in theme. Open the Appearance window on a light theme while your system is dark, and press Ctrl+Shift+0 in either window: the list chooses the built-in Light and clears only the light side's setting, and only if it named that theme. Use the theme again, quit the app, and start it with `cargo run --release -p mindrune -- --default-theme`: the built-in themes, for that run only. The theme's file is untouched each time.
+11. `--default-theme` while a copy runs. With the unreadable theme in use and the app running, run `cargo run --release -p mindrune -- --default-theme` from another terminal: the running main window wears the built-in themes until it quits, and nothing new starts. Do it once more with the Appearance window open on that theme and a colour half typed: its list chooses the built-in theme and the colour is put back. "Use this theme", or a choice in "When light" or "When dark", ends that for the run.
+12. Rename your clone ("Rename", type, Return; Escape drops the name). In the folder its file keeps its first name. Delete it: it asks first; after "Delete" its file is gone, and a side that wore it goes back to its built-in theme.
+13. Import and export. Import the kept Harbour file: Harbour is in the list with "alex" beside it, and its file is in the folder as `harbour.json`. Import it again: a second Harbour, with its file's name beside it. Export Harbour to your home folder and read the file: the same colours. Export Dark too: a file with a name and a base and no colour. Try to export into `~/.claude`: "A theme cannot be saved inside Claude Code's folder."
+14. A file by hand. Copy `harbour.json` in the folder to `sea.json`, change its `name` to "Sea" and one colour, and close and open the Appearance window again: Sea is in the list. Add a key the app does not know, such as `"sparkle.glow": "#ff00ff"`, change a colour of Sea in the Appearance window, and read the file: the unknown key is still there. So is a known field the app cannot read, such as `"author": 7`: it is written back as it was. Put `"accent": "red"` in it: the window says "1 value in this theme's file could not be read and takes its default." A file named `Sea Glass.json` or `dark.json` is not read.
+15. A byte order mark. Save a theme file with a byte order mark (gedit's "Save As" lets you choose the encoding, or `printf '\xef\xbb\xbf' | cat - sea.json > bom.json`): it is read like the others.
+16. A folder you cannot write. Make the folder read-only (`chmod a-w ~/.config/mindrune/themes`) and clone a theme: the clone is in the list and chosen, and a line says "The theme could not be saved: …". It lasts for this run. Make it writable again (`chmod u+w ~/.config/mindrune/themes`).
+17. Fonts from the list. Click "Text font": a list opens, with a search field ("Search fonts") on top, "Default" first, then your computer's fonts. The first time in a run, while your fonts are being read, the search field says "Reading the fonts…" in place of "Search fonts", and the list holds "Default" and the font in use: how long until your fonts are there? Scroll the whole list: does it scroll smoothly? Type a few letters of a font's name in the search: the list narrows; type `zzzz`: "No font of that name". Choose a font such as `DejaVu Serif`: the whole main window takes it at once, and the Appearance window keeps its own font. Do the same with "Code font" and look at a code block. Choose "Default": the app's own font again.
+18. Readable whatever is chosen. Choose the unreadable theme in the list, a font that is hard to read (a script or symbol font) as "Text font", and size 16: the main window wears all three, and the Appearance window is still in its usual colours, font and size, every text of it readable.
+19. The Text part's place: the two font boxes, then "Text size", all under the themes and above the colours.
+20. Text size. Choose each size from 12 to 16 with, in turn, a choice box, a task list and a permission request in a short tile (two tiles in a column; make the main window low). Nothing must be cut or overlap. The Appearance window stays at 13. At 16 the toolkit's own buttons are tight, and "alex · Max" at the sidebar's foot shows as "alex ·…".
+21. The keyboard in the Appearance window. With the Appearance window in front and a session finishing or needing you in the main window, no desktop notification comes, and the session's tile goes on as it does when the main window has the keyboard: a turn that ends in the focused tile does not leave it ready. Click another app: then a session that finishes notifies you, as before. Open, close and open the Appearance window again a few times and check it still holds: on Wayland the second opening used to let notifications through (rulings W15 and W16, fixed 2026-11-23).
+22. The two windows' lives. With the Appearance window open, close the main window (it goes to the tray): the Appearance window closes too; show the main window from the tray: it wears the themes in use. Open the Appearance window, begin renaming a theme, and press Ctrl+Q in the Appearance window: the app quits as Ctrl+Q in the main window makes it, and the name is kept, as leaving its field keeps it. When the app has a question to ask before quitting (a session at work), the main window comes to the front with the question.
+23. Both windows in the demo: `cargo run -p mindrune -- --demo --scene theme-harbour`, then "Appearance": the main window wears Harbour and the Appearance window shows it chosen, with four made-up fonts in its lists, and your real settings are not touched.
+24. A restart in each state: a clone in use on one side, mode Light, a font and a size chosen. Quit and start again: everything is as you left it.
+
+### Every decision of plan 10, with what was built
+
+The thirteen decisions are the planner's; you have not seen them. This section and the next tell plan 10 as it was built before your first look, when the Appearance screen was a panel over the right of the main window and a font's name was typed. What changed after that look is in "After Jerod's first look" and "Decisions of the Appearance window plan".
+
+1. **The first version has 32 colour keys.** Built, in seven groups: Base, Tiles, Messages, Message box, Buttons, Status, Code. The twelve the design proposed and the plan left for later are in "What is left". `menu.background` colours menus, the lists of pickers and dialogs together, and with them the frame round the message box, and in replies the header row of tables, the boxes of diagrams and the ground of a change's lines: the toolkit draws all of these in one colour. (It coloured the Appearance screen too, until that became a window of its own in the built-in colours.) `docs/themes.md` lists what each shared colour paints.
+2. **The strong button follows the text colour** unless a theme sets `button.background`. Built.
+3. **The text size goes from 12 to 16**, in whole steps, 13 by default. Built, on a row of five buttons. A size kept in the settings outside the steps is held to the nearest one, and the row shows it chosen.
+4. **A font the computer lacks cannot be detected.** Built: the line "A font this computer does not have is replaced by the default." sits under the two font fields. The app's own font is always given after the chosen one, so by the toolkit's source a missing font should fall back to it; no agent has seen that (see "What no agent could see"). Changed after your first look: the line and the typed fields are gone, and a font is chosen from a list of the fonts the computer has.
+5. **A theme's file name is made once and never changes.** Built: renaming changes the name in the file only.
+6. **A clone is named "Dark copy", then "Dark copy 2"**; an imported theme keeps its name, and a second one of that name shows its file's name after it. Built.
+7. **The screen opens with Ctrl+comma** and from "Appearance" at the sidebar's foot, and closes with Escape or its close button (now a window of its own, closed with Escape, Ctrl+comma or its title bar); **Ctrl+Shift+0** puts the window back in the built-in themes, also while the screen is shut. Built. With the screen shut, Ctrl+Shift+0 sets the side shown back to its built-in theme in the settings. With the screen open it acts on the theme chosen there: the list chooses the built-in theme of that theme's base, and the setting of that base's side is cleared only when it names the theme chosen; no other side's setting is touched.
+8. **The window stays usable while the screen is open.** Built. Now the Appearance window lies over nothing: the main window stays whole.
+9. **A changed theme is written a moment after the last change** (0.3 seconds), and when the screen closes or the app quits. Built. A theme is not written while its colour is being typed.
+10. **At most 200 theme files are read, each of at most 256 KB**; a line says how many more were not read. Built.
+11. **Theme files are read and written by the window's own thread.** Built.
+12. **Every look the window has worn stays in memory until the app quits.** Replaced: a look that nothing wears is freed (Task 12b). A drag in the picker leaves nothing behind.
+13. **A row warns "Hard to read"** below a contrast of 3 to 1 with what its writing is on. Built. The colour is measured laid over the tile's colour, so the built-in themes mark nothing.
+
+### Changed against the plan
+
+1. **Decision 12 is replaced**, as above.
+2. **The Text part sits under the themes list, above the colours**, as the design says, not under the colours as the plan's Task 10 said. The screen's order: the title and its "Showing … In use …" line; the mode; "When light", "When dark"; "Themes" with the list; the chosen theme's buttons; "Import"; the problem lines; "Text" with the two font fields, the line on fonts and "Text size"; then "Colours of {name}". (Now, in the Appearance window, there is no title, the "Showing" line comes first when it shows, and "Text" holds the two font boxes and "Text size".)
+3. **A theme's row is keyed `mr-theme-row-{stem}`**, by its file's name, not `mr-theme-{stem}`: a theme named "Clone" would have shared the Clone button's key.
+4. **Export is offered for every theme**, the built-in ones too. **Export refuses a place inside Claude Code's folder.**
+5. **`--default-theme` also works when a copy is already running**: the running copy wears the built-in themes for the rest of its run, and settings and files are untouched. An open Appearance screen is brought back as Ctrl+Shift+0 brings it: its list chooses the built-in theme of the base the window shows, a colour being typed is put back, and a name or a font being typed is dropped (no font is typed now). "Use this theme", or a choice in "When light" or "When dark", ends that for the run.
+6. **Typing a colour**: only a whole colour (`#rrggbb`, `#rrggbbaa`) changes the theme while it is typed, so half-typed colours do not flash. Return or leaving the field takes any of the four shapes (`#0f8` gives `#00ff88`); a text that is no colour puts back what was there. Escape, and Ctrl+Shift+0, put the whole theme back as it was when the typing began, and leave its file alone.
+7. **The picker** shuts when the screen is scrolled, and only then. With no room under its swatch it opens above it; with room on neither side, beside it; it is never cut. Opening it puts the keyboard in its field; the arrow keys move the colour; Tab goes to the hue bar. It is built from the toolkit's popover pieces and keeps the toolkit's shadow.
+8. **A theme file may start with a UTF-8 byte order mark**; it is read all the same.
+9. **A new theme whose file cannot be written is kept for the run**, chosen, with a line "The theme could not be saved: …". Only when a file of the new theme's name is there after all does the clone or import fail, and nothing is overwritten.
+10. **`dark.json` and `light.json` in the themes folder are not read**: those names are the built-in themes'. An import of such a file is named `dark-theme.json` or `light-theme.json`.
+11. **"Reset" sits before the swatch**, so swatches and hex texts stay in one column.
+12. **Markdown headings at 13 are as today** (the third and fourth heading are 13 points against the body's 14). At the other sizes a heading is at least the body's size.
+13. **Nothing on the Appearance screen springs or fades**: every change is at once.
+14. **Escape's order on the screen**: a hex being typed, a font being typed, the picker, a name being typed, the delete question, an open folder menu, then the screen itself. (Now, in the Appearance window: an open list, a font list or "When light" or "When dark", or the delete question takes its own Escape; then a hex being typed, the picker, a name being typed, then the window closes.)
+15. **The plan's test line `lines_for(..) >= 1`** asserted nothing; it was replaced by a real check of a 280-point tile with a choice box at each size.
+
+### Decided and left for your word
+
+Each can be answered with a word.
+
+Answered by the Appearance window plan, so no longer asked:
+
+- **Should the way back reset the fonts too?** The Appearance window never wears the chosen font, so it can always be read, and "Default" in its font lists sets a font back. The main window still wears the chosen font. Ctrl+Shift+0 and `--default-theme` still leave the fonts and the size alone.
+- **Should the tiles make room for the screen lying over their right 420 points?** The screen is a window of its own now: it lies over nothing.
+- **Keep the font fields' faint fill and edge?** The typed font fields are gone; each font is a box like "When light" and "When dark".
+- **Keep dropping a font still being typed when the window closes or the app quits?** No font is typed any more.
+
+Still open:
+
+1. At 16 the toolkit's buttons (24 points high) are tight, and "alex · Max" is cut to "alex ·…". Is 16 fine as the largest size? (fine / stop at 15)
+2. The picker's surface has the toolkit's shadow. Keep it? (keep / flat)
+3. The key "Menus and dialogs" (`menu.background`) also colours the frame round the message box and the header row of tables in replies, because the toolkit draws all of these in one colour; when a theme leaves it out, it follows the window. (It no longer colours the Appearance window, which keeps the built-in colours.) Should the app's own use, the frame round the message box, follow the window instead, or should the key's label change? (follow the window / new label / keep)
+4. Each font list has a search field at its top, which takes what you type once the list is open. Is that what you meant by a drop-down, or do you want to type in the box itself, the list narrowing under it? (search in the list / type in the box)
+5. The Appearance window opens where your desktop puts it each run. Should its place be remembered between runs? (yes / no)
+6. Both font lists hold all your fonts, fixed-width or not. Should "Code font" mark the fixed-width fonts, or list them first? (mark them / first / neither)
+
+### Things to look at
+
+The Appearance window's pictures are in `target/snap/final/appearance`; the main window's are in `target/snap/final`.
+
+- The Appearance window on a built-in theme (`appearance/appearance-*.png`): no "Showing" line, since the theme shown is the one in use; Dark and Light, each "Built in", both "In use"; Harbour with "alex" after it; "Clone" and "Export"; "Import"; the Text part with the two font boxes saying "Default" and "Text size"; "Colours of Dark" (or of Light) with "Dark is built in. Clone it to change its colours." and no "Reset" on its rows. Everything in the built-in colours of the picture's side.
+- The Appearance window on Harbour (`appearance/appearance-theme-*.png`): the line says "Showing Harbour. In use: Dark." (or "Light" in the light picture). Five buttons, "Use this theme" the strong one in the built-in colours (light on dark, dark on light), not Harbour's blue. "Reset" on the rows Harbour sets. The window keeps its own colours, and only the swatches and the values beside them are Harbour's (`#0f1720` for "Window").
+- The picker (`appearance/appearance-picker-*.png`): the window scrolled down to the colours, the picker open under the "Ready" swatch, its right edge in line with the swatch's, inside the window, over the labels of the rows under it. Its ground is in the window's own colours, and its field shows Harbour's "Ready", `#2f6fdb`.
+- The main window wearing Harbour (`theme-harbour-*.png`), as it is while the Appearance window shows Harbour: the dark and the light picture are the same, since Harbour is chosen in both.
+- Text at 16 (`theme-large-*.png`): the main window wearing Harbour at 16 points; "alex · Max" at the sidebar's foot shows as "alex ·…", as it did before the window.
+- **One value, by name:** a theme with one value that cannot be read says "1 value in this theme's file could not be read and takes its default."; with more, "{n} values … take their defaults." (item 14). The review of Task 13 found it said "1 values"; corrected in its fix round.
+
+### What no agent could see
+
+No agent saw the real window, and no agent opened either window for real. What the look must settle:
+
+| Point | Read where | Seen working | Made sure by |
+| --- | --- | --- | --- |
+| What a font the computer lacks falls back to: the toolkit's source says a missing family falls to the system's sans, so the app's own font is always given after the chosen one. Now only a settings file edited by hand can name one | the toolkit's source | no | your look, with a settings file edited by hand |
+| 16-point text in the toolkit's fixed parts (buttons and pickers 24 points high) | the numbers | in screenshots only | your look, item 20 |
+| The picker under a hand: its feel, the drag, the keys | the code | in tests only | your look, item 7 |
+| Hover and pressed states on a clone far from its base | the code | no | your look, item 4 |
+| Whether the picker's field blends as the colours it stands for | the code | in a screenshot only | your look, item 7 |
+| Ctrl+Shift+0 on a keyboard where Shift+0 types another character | the toolkit's source | no | your look, item 10 |
+| The system's switch between light and dark reaching the window at once in "System" | the toolkit's source | no | your look, item 3 |
+| The tray's dot in a theme's colours | the code | in tests only | your look, item 5 |
+| Whether the desktop raises and focuses the Appearance window when it opens, and on a second Ctrl+comma (on Wayland the compositor decides) | the toolkit's source | no | your look, items 1 and 2 |
+| Where the desktop puts the Appearance window, and whether a tiling window manager floats it | the toolkit's source | no | your look, item 1 |
+| Whether the main window redraws in the very frame after a change in the Appearance window | the toolkit's source | in tests only | your look, items 4 and 7 |
+| How long reading your fonts takes, and how a list of a few thousand fonts scrolls (the toolkit builds every row on each build; a debug build prints a warning about it) | the code | no | your look, item 17 |
+| A real font of your computer chosen and worn by the main window | the code | no | your look, item 17 |
+| Whether any text of the Appearance window still follows the chosen font | the code | in tests and screenshots only | your look, item 18 |
+| The `--demo --scene theme-harbour` run with both windows | the code | no | your look, item 23 |
+
+### The whole-branch review of plan 10
+
+The whole branch was reviewed on 2026-11-20, after Task 13. It found nothing critical, one Important thing and a list of small ones. One fix wave followed in four commits (`fd251fb` the theme file, `abcf976` the way back, `894c43b` the screen's lines, and the commit of this section). What it changed, for someone who read this section before:
+
+- **`--default-theme` sent to a running copy reaches an open Appearance screen** (the Important one): the screen chooses the built-in theme of the base the window shows, as Ctrl+Shift+0 does, and the window is readable in the next frame.
+- **Ctrl+Shift+0 with the screen open acts on the theme chosen there**, not on the side the mode shows (see decision 7).
+- **A change of the list's choice ends everything tied to the old one**: a name being typed is dropped, and the colour picker, the question about deleting and an open list of "When light" or "When dark" shut. A rename begun while Import's dialog was open no longer lands on the imported theme, and the delete question can no longer name "Dark".
+- **Leaving the main screen shuts the Appearance screen** as its close button does. (Now leaving the main screen closes the Appearance window.)
+- **Opening the screen clears what the last action said**; "The theme could not be saved: …" stays for as long as any theme whose write failed still waits, with the latest failure's words.
+- **"1 more file in the themes folder was not read."** for one file.
+- **A known field whose value the app cannot read is written back as it was** (`format`, `name`, `author`, `base`, and `colors` until a colour is set), and `2.0` counts as format 2. A name cut at 60 characters on a space reads back the same.
+
+The fix wave was reviewed once more on 2026-11-20: every item was found addressed, with nothing new that is critical or important. What that re-review found, three small things, was put to Jerod, who said "Yes, fix them"; they were fixed and reviewed the same day, and are the last point under "Known and left".
+
+### After Jerod's first look
+
+You looked at the real window on 2026-11-20 and reported three things. Each is built, the first in one commit, the other two by the Appearance window plan (`docs/superpowers/plans/2026-11-20-appearance-window.md`), in nine commits from `655170c` to `f7a85b9`, then one for its screenshots and words.
+
+1. **The picker.** Your words: "The color picker seems to be applying something else to it". Full white picked for "Lines and edges" came out `#ffffff0d`, a dark grey: a pick took its alpha from the colour the row draws, and the built-in lines are white at 5 percent. Now every colour you pick is solid, whatever the theme held for that key, so the theme you reported from, which the first picker left with `#ffffff0d` for "Lines and edges", gives `#ffffff` too. The app cannot tell a transparency you typed from one an old version or a stranger's file wrote. To make a colour see-through, type its eight digits in its row; picking afterwards makes it solid again. Commit `a7c7df3`, made stricter after the whole review.
+2. **A window of its own.** Your words: "The whole theme side panel covers the right side panel that shows the context, it should be a new window that pops up that can be moved around so you could put it to the side of the main window to see the changes." Now "Appearance" and Ctrl+comma open the Appearance window, or bring it to the front when it is open. It can be moved and resized: 440 by 720 points at first, at least 380 by 420, and on a tiling window manager it asks to float. The main window stays whole, its right panel visible, and wears the theme chosen in the Appearance window's list, changing with every change. The Appearance window itself is always in the built-in colours of the system's side, the bundled fonts and size 13, whatever theme, font or size is chosen; only the swatches, the colour values, the colour the picker shows and whether a row says "Hard to read" come from the chosen theme. It has no title line and no close button of its own: the window's title bar has them. In it, Escape (after what it ends first) and Ctrl+comma close it, Ctrl+Shift+0 is the way back, and Ctrl+Q quits the app as in the main window. Closing the main window, or leaving the main screen, closes it too. Quitting by any way keeps a name or a colour being typed, as closing the window does. The two windows share one set of appearance data: nothing is copied.
+3. **Fonts from a list.** Your words: "Clicking a font box should give a drop down of system fonts to choose from." Now "Text font" and "Code font" are each a list: a click opens it, with a search field at its top ("Search fonts"), "Default" first, then the computer's fonts in order. Typing in the search narrows the list; with nothing found it says "No font of that name". While the fonts are being read, the search field says "Reading the fonts…" in place of "Search fonts", so a plain click shows it, and the list holds "Default" and the font in use; a search that finds nothing then says "Reading the fonts…" too. The fonts are read once a run, on another thread, when the Appearance window first opens; until then a box lists "Default" and the font in use. A font whose name the settings could not keep as it is (a comma, a quote, a line break or more than 60 characters) or that starts with a dot is left out, names that differ only in case are listed once, and at most 5000 are listed. A font in use that the list lacks, from a settings file edited by hand, is still shown as chosen. Both boxes list all fonts, and fixed-width fonts are not marked. The typed font fields are gone, and with them the line "A font this computer does not have is replaced by the default." The list's scroll bar is the system's own and fades at rest, as your system has it set.
+
+### Decisions of the Appearance window plan
+
+The nine decisions of the plan's header, which you had not seen, and what was built:
+
+1. **The window is hidden when closed, not destroyed.** Built, 440 by 720 points at first, at least 380 by 420, resizable, asking a tiling window manager to float it. The plan said the theme chosen in its list would be kept for the run; it is not: opening it again chooses the theme the main window wears, as the screen always did, and it opens scrolled to its top, not where it was scrolled.
+2. **Ctrl+comma or "Appearance" in the main window opens it, or brings it to the front.** In it, Escape (after the inner things) and Ctrl+comma close it, Ctrl+Q quits the app, and Ctrl+Shift+0 is the way back. Built.
+3. **Closing the main window closes the Appearance window too**, and so does leaving the main screen. Built.
+4. **No title line and no close button of its own**; the line "Showing {name}. In use: {name}." is first, when it shows. Built.
+5. **The swatches, the colour texts and "Hard to read" show the chosen theme's colours**, everything else the built-in ones. Built: the swatches and the colour in the picker are the chosen theme's; the colour texts show its values and "Hard to read" its contrast, both written in the window's own colours, as is the picker's ground.
+6. **The font list is read once a run, when the window first opens**, on another thread, and a name the settings could not keep is left out. Built.
+7. **The line "A font this computer does not have is replaced by the default." goes.** Built.
+8. **The demo's scenes change**: `appearance`, `appearance-theme` and `appearance-picker` are the Appearance window's; `theme-harbour` and `theme-large` the main window's. Built.
+9. **The window's place on the desktop is not remembered between runs.** Built.
+
+Added while it was built:
+
+- The window's state is named `AppearanceWindow`, not `Panel` as the plan said: `Panel` already meant the right panel.
+- Opening asks the desktop once to show and activate the window, not twice.
+- Ctrl+Q in the Appearance window brings the main window forward when the app has a question to ask before quitting.
+- A font list's popover is as wide as its box in a wide window, at most 320 points, so its rows stay on it.
+
+### What is left
+
+- **The twelve keys left for later**: `selection.background`, `sideBar.background`, `sideBar.foreground`, `list.hoverBackground`, `list.activeSelectionBackground`, `dialog.background`, `input.border`, `input.placeholderForeground`, `button.secondaryForeground`, `button.dangerForeground`, `diff.insertedForeground` and `diff.removedForeground`. Each waits for the toolkit to draw it from a colour of its own. Each can be added later without breaking a theme: by rule 2 of the design, a new key follows the nearest key that exists already.
+- ~~A list of the computer's fonts to choose from~~: done after your first look, with `fontique`, the font library the toolkit itself uses (see "After Jerod's first look").
+- **Fonts in a theme file**, as an optional block. A file that has one today loads, and the block is kept and ignored.
+- **A site for themes.** The format's page and its schema are written for whoever builds one.
+- **The rule for a theme's file name** (`is_file_stem`: 1 to 40 of `a` to `z`, `0` to `9` and `-`) may be loosened in a later version but never tightened, or files the app once read would stop being read.
+- Known and left:
+  - Fixed 2026-11-23 (ruling W16): on Wayland, the Appearance window opened a second time in a run did not tell the app it had the keyboard. Opening it now counts it as having the keyboard. If the desktop ever opens it without giving it the keyboard, the app counts you as present until you click into it and out once.
+  - The tray's dot takes the previewed theme's colours while the Appearance window is open, and in System mode with the window hidden it keeps the old side's status colours until the window draws.
+  - A clone made when the folder already holds 200 files is written, but not read the next time the Appearance window opens if its name sorts late.
+  - A file put in the folder by hand under the name of a theme that has no file yet makes that theme unsavable for the run.
+  - The three found by the re-review of the fix wave (rulings 37 to 39) were fixed on 2026-11-20 at Jerod's word: a theme whose `base` cannot be read keeps the base it was read with, since a change of its window colour writes that base into its file; an imported theme's file holds the name it shows, its folder stem when nothing plain is left; and the format's page and schema say a kept number keeps its value, not always its spelling (`2.00` is written `2.0`).
+- Not in this plan, on purpose: reading another editor's theme files, the app's icon, corners, spacing or motion, a theme for one session or project, and carrying themes between machines.
 
 ## What plan 9 is for
 

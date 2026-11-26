@@ -3,6 +3,7 @@
 //! two, one above the other. Each tile holds a header over that session's pane.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use mr_core::{App, Entry, Laid, Mark, Remote, SessionKey, Source, Spot, TileLevel};
 use rune::{
@@ -13,7 +14,7 @@ use rune_kit::{ControlSize, IconButton, IconButtonVariant, Kit};
 
 use super::{drag, folder, requests, sidebar};
 use crate::glue::{self, DropTarget, Renaming, Ui};
-use crate::theme;
+use crate::theme::{self, Look};
 
 /// The key of the row.
 pub const ROW: &str = "mr-tiles";
@@ -43,8 +44,10 @@ const DROP_VEIL_TEXT: &str = "mr-drop-files-text";
 /// How thick a tile's outline is.
 const OUTLINE_WIDTH: f32 = 2.0;
 
-/// The height of a tile's header.
-pub(super) const HEADER_HEIGHT: f32 = 36.0;
+/// The height of a tile's header drawn in `kit`.
+pub(super) fn header_height(kit: &Kit) -> f32 {
+    theme::grown(kit, 36.0)
+}
 
 /// The widest the folder's chip grows before its name is cut.
 const CHIP_MAX_WIDTH: f32 = 160.0;
@@ -89,7 +92,7 @@ fn split_key(top: SessionKey) -> String {
 /// focuses the tile, with the keyboard in its input box unless the press selected text there;
 /// the tile stays a group, no Tab stop.
 /// The row tells the window state where it was laid out and the app how wide and high it is.
-pub fn row(ui: &Ui, cx: &mut Cx<Ui>, kit: &'static Kit, layer: &mut Vec<El>) -> El {
+pub fn row(ui: &Ui, cx: &mut Cx<Ui>, look: &Arc<Look>, layer: &mut Vec<El>) -> El {
     let row = row_el()
         .key(ROW)
         .w_full()
@@ -97,7 +100,7 @@ pub fn row(ui: &Ui, cx: &mut Cx<Ui>, kit: &'static Kit, layer: &mut Vec<El>) -> 
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
-        .fill(kit.c.bg_base)
+        .fill(look.c.bg_base)
         .on_layout(laid_out);
     let columns = ui.app.tiles.columns();
     if columns.is_empty() {
@@ -107,7 +110,7 @@ pub fn row(ui: &Ui, cx: &mut Cx<Ui>, kit: &'static Kit, layer: &mut Vec<El>) -> 
                 .h_full()
                 .grow(1.0)
                 .min_h(0.0)
-                .child(folder::empty(ui, kit)),
+                .child(folder::empty(ui, look)),
         );
     }
     let last = columns.len() - 1;
@@ -127,7 +130,7 @@ pub fn row(ui: &Ui, cx: &mut Cx<Ui>, kit: &'static Kit, layer: &mut Vec<El>) -> 
         lines.chain(dividers).collect::<Vec<El>>()
     });
     row.children(laid.iter().map(|laid| {
-        let tile = tile(ui, cx, kit, laid, last, layer);
+        let tile = tile(ui, cx, look, laid, last, layer);
         match size {
             Some(_) => {
                 let [x, y, w, h] = laid.rect;
@@ -154,7 +157,7 @@ pub fn row(ui: &Ui, cx: &mut Cx<Ui>, kit: &'static Kit, layer: &mut Vec<El>) -> 
 fn tile(
     ui: &Ui,
     cx: &mut Cx<Ui>,
-    kit: &'static Kit,
+    look: &Arc<Look>,
     laid: &Laid,
     last: usize,
     layer: &mut Vec<El>,
@@ -171,7 +174,7 @@ fn tile(
         .key(tile_key(key))
         .min_w(0.0)
         .min_h(0.0)
-        .border_sides([0.0, right, bottom, 0.0], kit.c.border_weak)
+        .border_sides([0.0, right, bottom, 0.0], look.c.border_weak)
         .transition(Transition::none())
         .on_press_tx(press_tile(key))
         // After the press handler, which would make it a button.
@@ -186,10 +189,10 @@ fn tile(
                 ui.file_drop = None;
             }
         })
-        .child(header(ui, kit, key))
-        .child(super::pane(ui, cx, kit, key, layer))
-        .children((takes && ui.file_drop == Some(key)).then(|| veil(kit)))
-        .children(outline(ui, key, kit).map(ring))
+        .child(header(ui, look, key))
+        .child(super::pane(ui, cx, look, key, layer))
+        .children((takes && ui.file_drop == Some(key)).then(|| veil(look)))
+        .children(outline(ui, key, look).map(ring))
 }
 
 /// What files dropped on `key`'s tile from another app do: each becomes a chip of its session,
@@ -213,7 +216,7 @@ fn drop_files(key: SessionKey) -> impl Fn(&mut Ui, &[PathBuf], &mut Tx) + 'stati
 fn veil(kit: &Kit) -> El {
     col()
         .key(DROP_VEIL)
-        .pin(Some(0.0), Some(HEADER_HEIGHT), Some(0.0), Some(0.0))
+        .pin(Some(0.0), Some(header_height(kit)), Some(0.0), Some(0.0))
         .center()
         .fill(kit.c.bg_accent.alpha(0.12))
         .transition(Transition::none())
@@ -399,23 +402,23 @@ pub(super) fn tile_height(ui: &Ui, key: SessionKey) -> Option<f32> {
 /// The colour of `key`'s outline. While a row dragged over the row would take its place, the
 /// accent, also over the orange of a session that needs the user (ruling R9): it is the one
 /// thing that says which session the drop replaces. Else the orange of a session that needs
-/// input (`theme::needs_input`) while it does, whether its tile is focused or not; else the accent
+/// input (`Look::needs_input`) while it does, whether its tile is focused or not; else the accent
 /// while its tile is the focused one of two or more, unless a dragged row or header has a
 /// target in the row (ruling R11): the accent then marks only where the drop lands, the line at
 /// an edge, the half of a tile a new one takes or the tile it replaces. None otherwise: one
 /// tile alone is always the focused one.
-pub(super) fn outline(ui: &Ui, key: SessionKey, kit: &Kit) -> Option<Color> {
+pub(super) fn outline(ui: &Ui, key: SessionKey, look: &Look) -> Option<Color> {
     let over = ui.drag.as_ref().and_then(|drag| drag.over.as_ref());
     if over == Some(&DropTarget::Tile(key)) {
-        return Some(kit.c.bg_accent);
+        return Some(look.c.bg_accent);
     }
     let mark = ui.app.sessions.get(key).map_or(Mark::None, Entry::mark);
     if mark == Mark::NeedsYou {
-        return Some(theme::needs_input().fill);
+        return Some(look.needs_input.fill);
     }
     let in_row = over.is_some_and(|over| !matches!(over, DropTarget::Group(_)));
     let focused = ui.app.focused() == Some(key) && ui.app.tiles.len() > 1;
-    (focused && !in_row).then_some(kit.c.bg_accent)
+    (focused && !in_row).then_some(look.c.bg_accent)
 }
 
 /// The outline, over the whole tile and taking no room in it, so the tile does not move as it
@@ -612,16 +615,17 @@ pub fn step_focus(ui: &mut Ui, tx: &mut Tx, step: isize) -> bool {
 /// takes the tile's press itself. It is no Tab stop, and a press on it leaves the keyboard
 /// where it is: a click then puts it in the tile's box, and a drag let go over nothing or
 /// cancelled leaves it where it was (a name edited in the header goes on being edited).
-fn header(ui: &Ui, kit: &'static Kit, key: SessionKey) -> El {
-    let c = &kit.c;
+fn header(ui: &Ui, look: &Look, key: SessionKey) -> El {
+    let c = &look.c;
     let entry = ui.app.sessions.get(key);
     let mark = entry.map_or(Mark::None, Entry::mark);
-    let pair = theme::pair_of(mark);
+    let pair = theme::pair_of(look, mark);
     let ink = pair.map(|pair| pair.ink);
     let title = if ui.renaming == Some(Renaming::Header(key)) {
-        let field = sidebar::name_field(&ui.rename, RENAME, "Session name", kit.ty.ui_medium, kit);
+        let field =
+            sidebar::name_field(&ui.rename, RENAME, "Session name", look.ty.ui_medium, look);
         match ink {
-            Some(ink) => field.color(ink).caret(ink, kit.selection()),
+            Some(ink) => field.color(ink).caret(ink, look.selection()),
             None => field,
         }
     } else {
@@ -630,7 +634,7 @@ fn header(ui: &Ui, kit: &'static Kit, key: SessionKey) -> El {
             .unwrap_or_else(|| NEW_SESSION.to_owned());
         text(title)
             .key(TITLE)
-            .font(kit.ty.ui_medium)
+            .font(look.ty.ui_medium)
             .color(ink.unwrap_or(c.text_base))
             .truncate()
             .grow(1.0)
@@ -645,7 +649,7 @@ fn header(ui: &Ui, kit: &'static Kit, key: SessionKey) -> El {
     let mut header = row_el()
         .key(HEADER)
         .w_full()
-        .h(HEADER_HEIGHT)
+        .h(header_height(look))
         .px(12.0)
         .gap(8.0)
         .center_y()
@@ -658,11 +662,11 @@ fn header(ui: &Ui, kit: &'static Kit, key: SessionKey) -> El {
         header = header.fill(pair.fill);
     }
     requests::unfocusable(header)
-        .children(entry.map(|entry| folder_chip(&entry.session.folder, ink, kit)))
+        .children(entry.map(|entry| folder_chip(&entry.session.folder, ink, look)))
         .child(title)
-        .children(state_word(mark, kit))
-        .children(entry.and_then(|entry| remote_mark(&entry.session.remote, ink, kit)))
-        .child(close_button(key, mark, kit))
+        .children(state_word(mark, look))
+        .children(entry.and_then(|entry| remote_mark(&entry.session.remote, ink, look)))
+        .child(close_button(key, mark, look))
 }
 
 /// The chip that names `folder` by its last part, the whole path its label for assistive tools.
@@ -704,18 +708,23 @@ fn folder_chip(folder: &Path, ink: Option<Color>, kit: &Kit) -> El {
 /// What the session is doing: while it works, in the colour of the sidebar's spinner; while it
 /// is ready or needs input, in its pair's ink, on the bar its pair fills. Nothing while it has
 /// no mark.
-fn state_word(mark: Mark, kit: &Kit) -> Option<El> {
+fn state_word(mark: Mark, look: &Look) -> Option<El> {
     let word = match mark {
         Mark::None => return None,
         Mark::Working => "Working",
         Mark::NeedsYou => "Needs you",
         Mark::Finished => "Finished",
     };
-    let color = match theme::pair_of(mark) {
+    let color = match theme::pair_of(look, mark) {
         Some(pair) => pair.ink,
-        None => sidebar::mark_color(mark, kit)?,
+        None => sidebar::mark_color(mark, look)?,
     };
-    Some(text(word).key(STATE).font(kit.ty.small_medium).color(color))
+    Some(
+        text(word)
+            .key(STATE)
+            .font(look.ty.small_medium)
+            .color(color),
+    )
 }
 
 /// "Remote" while Remote Control is not off: in the accent's text colour while it is on, muted
@@ -742,9 +751,9 @@ fn remote_mark(remote: &Remote, ink: Option<Color>, kit: &Kit) -> Option<El> {
 /// The button that closes `key`'s tile. Pressed by a click only: it is no Tab stop, and a click
 /// on it leaves the focused field focused. On a bar the pair of `mark` fills its icon is in the
 /// pair's ink: the kit's button takes its icon's colour from the kit, so it is built from the
-/// theme's kit inked for that mark (`theme::inked`).
-fn close_button(key: SessionKey, mark: Mark, kit: &Kit) -> El {
-    let kit = theme::inked(kit.dark, mark).unwrap_or(kit);
+/// look's kit inked for that mark (`Look::inked`).
+fn close_button(key: SessionKey, mark: Mark, look: &Look) -> El {
+    let kit = look.inked(mark).unwrap_or(look);
     let button = IconButton::new(kit.glyph.close)
         .variant(IconButtonVariant::GhostMuted)
         .control_size(ControlSize::Small)
@@ -1279,11 +1288,11 @@ mod tests {
         assert_eq!(state(&mut rt, b), Some(("Working".into(), c.icon_muted)));
         ask_permission(&mut rt, b);
         // On the bar its colour fills, in that colour's ink.
-        let ink = theme::needs_input().ink;
+        let ink = theme::kit(true).needs_input.ink;
         assert_eq!(state(&mut rt, b), Some(("Needs you".into(), ink)));
         testkit::emit_to(&mut rt, a, SessionEvent::TurnStarted);
         testkit::emit_to(&mut rt, a, turn_finished());
-        let ink = theme::ready().ink;
+        let ink = theme::kit(true).ready.ink;
         assert_eq!(state(&mut rt, a), Some(("Finished".into(), ink)));
         rt.update(|ui, _| {
             let effects = ui.app.focus_tile(a);
@@ -1466,7 +1475,7 @@ mod tests {
 
     #[test]
     fn a_tile_that_needs_the_user_is_outlined_in_orange() {
-        let orange = theme::needs_input().fill;
+        let orange = theme::kit(true).needs_input.fill;
         // Alone.
         let mut rt = testkit::window_sized("empty", SIZE);
         let a = testkit::add_session(&mut rt, "/home/alex/a");
@@ -1768,7 +1777,10 @@ mod tests {
         testkit::step(rt);
         let row = testkit::row_key(key);
         let inside = format!("/{row}/");
-        let fills = [theme::ready().fill, theme::needs_input().fill];
+        let fills = [
+            theme::kit(true).ready.fill,
+            theme::kit(true).needs_input.fill,
+        ];
         rt.elements().into_iter().any(|e| {
             !e.exiting
                 && (e.path.contains(&inside) && e.key.as_deref() == Some("status-mark")
@@ -2992,7 +3004,7 @@ mod tests {
         assert_placed(&rt);
         // `outlined` checks that each outline lies over its own tile's drawn rectangle.
         assert_eq!(outlined(&rt, b), Some(theme::kit(true).c.bg_accent));
-        assert_eq!(outlined(&rt, a), Some(theme::needs_input().fill));
+        assert_eq!(outlined(&rt, a), Some(theme::kit(true).needs_input.fill));
         assert_ne!(tile_rect(&rt, a), tile_rect(&rt, b));
     }
 
@@ -4040,7 +4052,12 @@ mod tests {
         let [x, y, w, h] = tile_rect(&rt, a);
         assert_eq!(
             shown.rect,
-            [x, y + super::HEADER_HEIGHT, w, h - super::HEADER_HEIGHT],
+            [
+                x,
+                y + super::header_height(theme::kit(true)),
+                w,
+                h - super::header_height(theme::kit(true))
+            ],
             "over the pane under the header"
         );
         assert!(shown.inert, "it takes no presses");
@@ -4053,7 +4070,8 @@ mod tests {
         let middle = (wx + ww / 2.0, wy + wh / 2.0);
         let centre = (
             x + w / 2.0,
-            y + super::HEADER_HEIGHT + (h - super::HEADER_HEIGHT) / 2.0,
+            y + super::header_height(theme::kit(true))
+                + (h - super::header_height(theme::kit(true))) / 2.0,
         );
         assert!(
             (middle.0 - centre.0).abs() < 1.0 && (middle.1 - centre.1).abs() < 1.0,
@@ -4283,7 +4301,10 @@ mod tests {
 
     /// Whether neither `key`'s title bar nor its row has a colour of the pairs.
     fn grey(rt: &mut Runtime<Ui>, key: SessionKey) -> bool {
-        let fills = [theme::ready().fill, theme::needs_input().fill];
+        let fills = [
+            theme::kit(true).ready.fill,
+            theme::kit(true).needs_input.fill,
+        ];
         !fills.contains(&bar(rt, key)) && !fills.contains(&row_fill(rt, key))
     }
 
@@ -4295,7 +4316,7 @@ mod tests {
         focus(&mut rt, b);
         finish_turn(&mut rt, a);
         assert_eq!(testkit::focused(&rt), Some(b));
-        let ready = theme::ready();
+        let ready = theme::kit(true).ready;
         assert_eq!(bar(&mut rt, a), ready.fill);
         assert_eq!(row_fill(&mut rt, a), ready.fill);
         assert_eq!(row_ink(&rt, a), Some(ready.ink));
@@ -4326,7 +4347,7 @@ mod tests {
         remote_says(&mut rt, a, reachable());
         focus(&mut rt, b);
         finish_turn(&mut rt, a);
-        let ready = theme::ready();
+        let ready = theme::kit(true).ready;
         assert_eq!(bar(&mut rt, a), ready.fill);
         let on = Some(("Remote".to_owned(), ready.ink));
         let coming = Some(("Remote".to_owned(), ready.ink.alpha(0.7)));
@@ -4342,7 +4363,7 @@ mod tests {
         // On the orange bar the same, in its own ink.
         testkit::emit_to(&mut rt, a, SessionEvent::TurnStarted);
         ask_permission(&mut rt, a);
-        let orange = theme::needs_input();
+        let orange = theme::kit(true).needs_input;
         assert_eq!(bar(&mut rt, a), orange.fill);
         assert_eq!(mark_in(&mut rt, a), Some(("Remote".to_owned(), orange.ink)));
         remote_says(&mut rt, a, RemoteAccess::Reconnecting);
@@ -4358,7 +4379,7 @@ mod tests {
         focus(&mut rt, b);
         assert!(box_focused(&rt, b), "the keyboard is in b's box");
         finish_turn(&mut rt, a);
-        let ready = theme::ready();
+        let ready = theme::kit(true).ready;
         assert_eq!(bar(&mut rt, a), ready.fill);
         assert_eq!(row_fill(&mut rt, a), ready.fill);
         // The box is the largest thing to click at the bottom of a tile.
@@ -4376,7 +4397,7 @@ mod tests {
         let (mut rt, a, b) = two_tiles();
         focus(&mut rt, b);
         finish_turn(&mut rt, a);
-        assert_eq!(bar(&mut rt, a), theme::ready().fill);
+        assert_eq!(bar(&mut rt, a), theme::kit(true).ready.fill);
         // The focus falls on a, and the glue itself puts the keyboard in its box.
         rt.update(|ui, tx| glue::close_tile(ui, tx, b));
         testkit::step(&mut rt);
@@ -4386,7 +4407,7 @@ mod tests {
         assert!(box_focused(&rt, a), "the keyboard is in a's box");
         let entry = rt.state.app.sessions.get(a).unwrap();
         assert!(entry.unseen, "the user did not act on it");
-        assert_eq!(row_fill(&mut rt, a), theme::ready().fill);
+        assert_eq!(row_fill(&mut rt, a), theme::kit(true).ready.fill);
     }
 
     #[test]
@@ -4394,7 +4415,7 @@ mod tests {
         let (mut rt, a, b) = two_tiles();
         testkit::emit_to(&mut rt, a, SessionEvent::TurnStarted);
         ask_permission(&mut rt, a);
-        let orange = theme::needs_input();
+        let orange = theme::kit(true).needs_input;
         assert_eq!(bar(&mut rt, a), orange.fill);
         assert_eq!(row_fill(&mut rt, a), orange.fill);
         assert_eq!(row_ink(&rt, a), Some(orange.ink));

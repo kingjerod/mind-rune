@@ -11,7 +11,7 @@ use rune::{Color, Cursor, El, TextEdit, col, el, icon, row, text};
 use rune_kit::{Button, ButtonVariant, Kit, Markdown, TextInput};
 
 use crate::glue::{self, QuestionDraft, Ui};
-use crate::theme;
+use crate::theme::{self, Look};
 use crate::view::items::{self, call_details, show_all};
 
 /// The width of the border that marks a request waiting for the user.
@@ -26,8 +26,10 @@ const OPTIONS_MAX_WIDTH: f32 = 560.0;
 /// The size of an option's mark and of a settled request's icon.
 const MARK: f32 = 14.0;
 
-/// The height of a settled request's line, as a tool line's.
-const SETTLED_HEIGHT: f32 = 28.0;
+/// The height of a settled request's line drawn in `kit`, as a tool line's.
+fn settled_height(kit: &Kit) -> f32 {
+    theme::grown(kit, 28.0)
+}
 
 /// The height of a one-line "Always allow" button, as a kit button's (Regular).
 const ALWAYS_MIN_HEIGHT: f32 = 24.0;
@@ -42,15 +44,15 @@ const NO_LONGER_NEEDED: &str = "No longer needed";
 /// tile that needs input, under the label "Needs you", with its buttons; once answered or
 /// withdrawn, one line: its title, then what became of it. No button on it ever takes keyboard
 /// focus.
-pub fn card(ui: &Ui, key: SessionKey, item: &Item, kit: &Kit) -> El {
+pub fn card(ui: &Ui, key: SessionKey, item: &Item, look: &Look) -> El {
     let ItemBody::Request { request, state } = &item.body else {
         return col();
     };
     let title = title(&request.kind);
     match state {
-        RequestState::Waiting => waiting(ui, key, item.id, request, &title, kit),
-        RequestState::Answered(words) => settled(&request.id, &title, words, true, kit),
-        RequestState::Withdrawn => settled(&request.id, &title, NO_LONGER_NEEDED, false, kit),
+        RequestState::Waiting => waiting(ui, key, item.id, request, &title, look),
+        RequestState::Answered(words) => settled(&request.id, &title, words, true, look),
+        RequestState::Withdrawn => settled(&request.id, &title, NO_LONGER_NEEDED, false, look),
     }
 }
 
@@ -136,7 +138,7 @@ fn settled(id: &RequestId, title: &str, words: &str, answered: bool, kit: &Kit) 
     row()
         .key(format!("mr-request-{}", id.0))
         .w_full()
-        .h(SETTLED_HEIGHT)
+        .h(settled_height(kit))
         .gap(8.0)
         .center_y()
         .child(icon(glyph, MARK).color(kit.c.icon_muted).a11y_hidden())
@@ -165,7 +167,7 @@ fn waiting(
     item: ItemId,
     request: &UserRequest,
     title: &str,
-    kit: &Kit,
+    look: &Look,
 ) -> El {
     let id = &request.id;
     let view = glue::view_of(ui, key);
@@ -176,8 +178,8 @@ fn waiting(
             always_allow_label,
             ..
         } => {
-            let shown = call_details(kit, detail, None, view.whole.contains(&item));
-            action = shown.cut.map(|lines| show_all(key, item, lines, kit));
+            let shown = call_details(look, detail, None, view.whole.contains(&item));
+            action = shown.cut.map(|lines| show_all(key, item, lines, look));
             let mut buttons = vec![answer_button(
                 key,
                 id,
@@ -185,10 +187,10 @@ fn waiting(
                 "mr-allow-",
                 ButtonVariant::Contrast,
                 Answer::Allow { always: false },
-                kit,
+                look,
             )];
             if let Some(label) = always_allow_label {
-                buttons.push(always_button(key, id, label, kit));
+                buttons.push(always_button(key, id, label, look));
             }
             buttons.push(answer_button(
                 key,
@@ -197,7 +199,7 @@ fn waiting(
                 "mr-deny-",
                 ButtonVariant::Danger,
                 Answer::Deny { message: None },
-                kit,
+                look,
             ));
             let body = shown.el.key(format!("mr-request-body-{}", id.0));
             (vec![body], buttons)
@@ -208,7 +210,7 @@ fn waiting(
                 .iter()
                 .enumerate()
                 .map(|(q, question)| {
-                    question_part(key, item, id, questions, q, question, drafts, kit)
+                    question_part(key, item, id, questions, q, question, drafts, look)
                 })
                 .collect();
             let complete = question_answers(questions, drafts).is_some();
@@ -221,15 +223,16 @@ fn waiting(
                         .disabled(!complete)
                         .on_press(move |ui: &mut Ui| send_answers(ui, key, &id, &questions)),
                     button_key,
-                    kit,
+                    look,
                 )
             };
             (body, vec![send])
         }
         UserRequestKind::PlanApproval { plan_markdown } => {
             let plan = Markdown::new(plan_markdown.as_str())
+                .style(look.markdown.clone())
                 .selectable(true)
-                .build(kit)
+                .build(look)
                 .key(format!("mr-plan-{}", id.0))
                 .w_full();
             let buttons = vec![
@@ -240,7 +243,7 @@ fn waiting(
                     "mr-approve-",
                     ButtonVariant::Contrast,
                     Answer::ApprovePlan,
-                    kit,
+                    look,
                 ),
                 answer_button(
                     key,
@@ -249,7 +252,7 @@ fn waiting(
                     "mr-keep-",
                     ButtonVariant::Neutral,
                     Answer::KeepPlanning { feedback: None },
-                    kit,
+                    look,
                 ),
             ];
             (vec![plan], buttons)
@@ -262,14 +265,14 @@ fn waiting(
         .child(
             text("Needs you")
                 .key(format!("mr-needs-you-{}", id.0))
-                .font(kit.ty.small_medium)
-                .color(needs_you_ink(kit)),
+                .font(look.ty.small_medium)
+                .color(needs_you_ink(look)),
         )
         .child(
             text(title.to_owned())
                 .key(format!("mr-request-title-{}", id.0))
-                .font(kit.ty.body_medium)
-                .color(kit.c.text_base)
+                .font(look.ty.body_medium)
+                .color(look.c.text_base)
                 // A file name in the title can be one long word.
                 .wrap_anywhere()
                 .w_full(),
@@ -277,8 +280,8 @@ fn waiting(
         .children(changed_file(&request.kind).map(|path| {
             text(path.to_owned())
                 .key(format!("mr-request-path-{}", id.0))
-                .font(kit.ty.mono)
-                .color(kit.c.text_base)
+                .font(look.ty.mono)
+                .color(look.c.text_base)
                 // A path has few word breaks, and a long file name none: break anywhere.
                 .wrap_anywhere()
                 .selectable(true)
@@ -293,9 +296,9 @@ fn waiting(
         .w_full()
         .padding(CARD_PAD)
         .gap(12.0)
-        .radius(kit.radius.lg)
-        .fill(kit.c.bg_base)
-        .border(WAITING_BORDER, waiting_border())
+        .radius(look.radius.lg)
+        .fill(look.c.bg_base)
+        .border(WAITING_BORDER, waiting_border(look))
         .child(top)
         .children(body)
         .child(
@@ -468,19 +471,19 @@ fn mark(chosen: Option<String>, multi: bool, kit: &Kit) -> El {
 
 /// The border of a card that waits for the user: the orange of the bar of the tile it is in,
 /// which needs input while the card waits.
-pub(super) fn waiting_border() -> Color {
-    theme::needs_input().fill
+pub(super) fn waiting_border(look: &Look) -> Color {
+    look.needs_input.fill
 }
 
 /// The colour of "Needs you" on a waiting card: the bar's orange where it reads on the card at
 /// least 3 to 1, as on the dark theme's; the kit's warning text where it does not, as on the
 /// light theme's white card, where the orange gives 2.3 to 1.
-fn needs_you_ink(kit: &Kit) -> Color {
-    let orange = theme::needs_input().fill;
-    if theme::contrast(orange, kit.c.bg_base) >= NEEDS_YOU_CONTRAST {
+fn needs_you_ink(look: &Look) -> Color {
+    let orange = look.needs_input.fill;
+    if theme::contrast(orange, look.c.bg_base) >= NEEDS_YOU_CONTRAST {
         orange
     } else {
-        kit.c.warning.fg
+        look.c.warning.fg
     }
 }
 
@@ -696,8 +699,8 @@ mod tests {
 
     #[test]
     fn a_waiting_card_is_in_the_bars_orange() {
-        let orange = theme::needs_input().fill;
-        assert_eq!(waiting_border(), orange);
+        let orange = theme::kit(true).needs_input.fill;
+        assert_eq!(waiting_border(theme::kit(true)), orange);
         // "Needs you" is orange where it reads on the card, and the kit's warning text where
         // it does not: the orange gives 2.3 to 1 on the light theme's white card.
         for dark in [true, false] {

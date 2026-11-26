@@ -5,6 +5,8 @@ license.workspace = true
 version.workspace = true
 
 [dependencies]
+# The list of the computer's fonts, read as Rune itself reads them.
+fontique = "0.12"
 mr-agent = { path = "../agent" }
 mr-core = { path = "../core" }
 mr-claude = { path = "../claude" }

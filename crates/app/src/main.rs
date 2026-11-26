@@ -1,5 +1,8 @@
-//! MindRune: a desktop window for Claude Code. `mindrune [FOLDER] [--demo]`, `mindrune --quit`.
+//! MindRune: a desktop window for Claude Code. `mindrune [FOLDER] [--demo] [--default-theme]`,
+//! `mindrune --quit`.
 
+mod appearance;
+mod appearance_window;
 mod demo;
 mod glue;
 mod instance;
@@ -12,13 +15,15 @@ mod view;
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use mr_claude::ClaudeAgent;
 use mr_core::IDLE_SECONDS;
 use rune::prefs::Prefs;
 use rune::{AppHandle, AppSpec, Tx};
 
+use crate::appearance::Appearance;
+use crate::appearance_window::Link;
 use crate::glue::Ui;
 use crate::instance::{Ask, Claim, Listener, Told};
 
@@ -31,9 +36,19 @@ struct Launch {
     demo: bool,
     /// `--quit`: the running copy is asked to quit, and nothing starts.
     quit: bool,
+    /// `--default-theme`: the window wears the built-in themes, whatever the appearance
+    /// settings say; the way back from a theme that cannot be read.
+    default_theme: bool,
 }
 
 static LAUNCH: OnceLock<Launch> = OnceLock::new();
+
+/// The settings file, opened by `main` before the window is made and taken by `init`: read once,
+/// so the fonts the window starts in are the ones the app's settings hold.
+static PREFS: Mutex<Option<Prefs>> = Mutex::new(None);
+
+/// The id the settings file is kept under.
+const PREFS_ID: &str = "mindrune";
 
 /// The id the window reports to a Linux desktop, which finds the window's icon through the
 /// entry of that name: `assets/linux/mindrune.desktop`, put in place by
@@ -59,24 +74,40 @@ fn main() {
     };
     let stays = stays_without_window(&launch, headless, first.is_some());
     let notifies = notifies(&launch, headless);
+    let families = launch_families(&launch);
     let _ = LAUNCH.set(launch);
     rune::set_app_id(APP_ID);
     if let Err(message) = rune::set_app_icon(ICON) {
         eprintln!("mindrune: {message}");
     }
     // As `rune::run`, with hooks for the window's close and the app's quit.
-    let app = rune::App::new(AppSpec {
+    let mut app = rune::App::new(AppSpec {
         min_size: Some((560.0, 400.0)),
         scenes: demo::SCENES,
         fonts: rune_theme_opencode::FONTS,
-        families: rune_theme_opencode::FAMILIES,
+        families,
         setup: Some(glue::setup),
         poll: Some(glue::poll),
         on_key: Some(view::on_key),
         ..AppSpec::new("MindRune", (1200.0, 800.0), init, view::view)
-    })
-    // Whether the user is in this app or another, for a turn that ends in the focused tile.
-    .on_focus(glue::focus_changed);
+    });
+    // The Appearance window, made as it first opens. The two windows share the appearance data,
+    // which goes, turn by turn, into the state of the window whose turn it is.
+    let demo = LAUNCH.get().is_some_and(|launch| launch.demo);
+    let (window_app, window) = app.window(appearance_window::spec(families, demo));
+    if !headless {
+        // As the tray's and the notifier's channels are given: after the states are made and
+        // their scenes applied, so no scene drops them.
+        let main_window = app.handle();
+        let to_main = main_window.clone();
+        window_app.update(move |state, _tx| state.main = Link::to(to_main, None));
+        main_window
+            .update(move |ui, _tx| ui.appearance_window = Link::to(window_app, Some(window)));
+    }
+    let app = app
+        .turn_scope(appearance::shared::enter, appearance::shared::leave)
+        // Whether the user is in this app or another, for a turn that ends in the focused tile.
+        .on_focus(glue::focus_changed);
     let app = if stays {
         app.keep_running()
             .on_close(glue::closing)
@@ -102,6 +133,20 @@ fn main() {
         listen(listener, handle);
     }
     app.run();
+}
+
+/// The font families the window starts in, so its first frame is in the fonts chosen: outside
+/// the demo those the settings choose, the settings file being read here and kept for `init`;
+/// the demo keeps the bundled ones. Nothing is made on the disk.
+fn launch_families(launch: &Launch) -> (&'static str, &'static str) {
+    if launch.demo {
+        return rune_theme_opencode::FAMILIES;
+    }
+    let prefs = Prefs::open(PREFS_ID);
+    let (sans, mono) = Appearance::families(&appearance::settings(&prefs));
+    *PREFS.lock().unwrap_or_else(PoisonError::into_inner) = Some(prefs);
+    // The window's spec keeps them for the whole run; a later change is no leak.
+    (sans.leak(), mono.leak())
 }
 
 /// Whether the app, its sessions with it, keeps running when its window closes: on Unix,
@@ -141,13 +186,7 @@ fn one_copy(launch: &Launch) -> Option<Listener> {
             let told = if launch.quit {
                 instance::quit(&dir)
             } else {
-                instance::tell(
-                    &dir,
-                    &Ask::Show {
-                        token: activation_token(),
-                        folder: launch.folder.clone(),
-                    },
-                )
+                instance::tell(&dir, &show_ask(launch, activation_token()))
             };
             let Ok(told) = told else {
                 let lock = instance::lock_path(&dir);
@@ -163,6 +202,16 @@ fn one_copy(launch: &Launch) -> Option<Listener> {
             std::process::exit(0);
         }
         Claim::Alone => not_claimed(launch),
+    }
+}
+
+/// What a later launch that is not `--quit` asks of the running copy: to show its window, with
+/// the desktop's `token`, the launch's folder, and `--default-theme` when it was given.
+fn show_ask(launch: &Launch, token: Option<String>) -> Ask {
+    Ask::Show {
+        token,
+        folder: launch.folder.clone(),
+        default_theme: launch.default_theme,
     }
 }
 
@@ -205,12 +254,17 @@ fn activation_token_from(var: impl Fn(&str) -> Option<String>) -> Option<String>
 }
 
 /// Serves the copies launched after this one: a launch shows the window, opening a session in
-/// its folder, and `--quit` quits as Quit does, asking first when something would be cut off.
-/// The window opens for that question, and the copy that asked is told of it.
+/// its folder and putting on the built-in themes when it asks for them, and `--quit` quits as
+/// Quit does, asking first when something would be cut off. The window opens for that
+/// question, and the copy that asked is told of it.
 fn listen(listener: Listener, handle: AppHandle<Ui>) {
     listener.serve(move |ask| match ask {
-        Ask::Show { token, folder } => {
-            handle.update(move |ui, tx| glue::launched_again(ui, tx, folder));
+        Ask::Show {
+            token,
+            folder,
+            default_theme,
+        } => {
+            handle.update(move |ui, tx| glue::launched_again(ui, tx, folder, default_theme));
             show(&handle, token);
             None
         }
@@ -260,11 +314,20 @@ fn quit_for(ui: &mut Ui, tx: &mut Tx, say: impl FnOnce(Told)) -> bool {
 fn init() -> Ui {
     let launch = LAUNCH.get().expect("main reads the arguments first");
     if launch.demo {
+        // As Rune makes the window: dark unless `--theme light` asks otherwise.
+        let theme = rune::tooling::Args::parse().theme;
+        demo::set_dark(theme.as_deref() != Some("light"));
         return demo::ui();
     }
     let agent = Arc::new(ClaudeAgent::from_environment());
-    let launch = core_launch(launch, rune::dirs::home());
-    let mut ui = Ui::new(agent, None, launch, Prefs::open("mindrune"));
+    let core = core_launch(launch, rune::dirs::home());
+    // Opened by `main`; an init after the first, as a hot reload makes, reads the file again.
+    let prefs = PREFS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take()
+        .unwrap_or_else(|| Prefs::open(PREFS_ID));
+    let mut ui = Ui::new(agent, None, core, prefs, launch.default_theme);
     let idle = std::env::var_os("MINDRUNE_IDLE_SECONDS");
     let idle = idle.as_deref().map(|value| value.to_string_lossy());
     ui.app.set_idle_after(idle_seconds(idle.as_deref()));
@@ -301,14 +364,17 @@ fn idle_seconds(value: Option<&str>) -> i64 {
     })
 }
 
-/// `[FOLDER] [--demo]` or `--quit`. The folder, when one is given, must exist.
+/// `[FOLDER] [--demo] [--default-theme]` or `--quit`. The folder, when one is given, must exist.
 fn parse(args: &[String]) -> Result<Launch, String> {
     let mut demo = false;
     let mut quit = false;
+    let mut default_theme = false;
     let mut folder = None;
     for arg in args {
         if arg == "--demo" {
             demo = true;
+        } else if arg == "--default-theme" {
+            default_theme = true;
         } else if arg == "--quit" {
             quit = true;
         } else if arg.starts_with('-') {
@@ -322,6 +388,9 @@ fn parse(args: &[String]) -> Result<Launch, String> {
     if quit && folder.is_some() {
         return Err("--quit takes no folder".into());
     }
+    if quit && default_theme {
+        return Err("--quit takes no --default-theme".into());
+    }
     let folder = match folder {
         Some(folder) if !folder.is_dir() => {
             return Err(format!("not a folder: {}", folder.display()));
@@ -329,7 +398,12 @@ fn parse(args: &[String]) -> Result<Launch, String> {
         Some(folder) => Some(std::path::absolute(&folder).unwrap_or(folder)),
         None => None,
     };
-    Ok(Launch { folder, demo, quit })
+    Ok(Launch {
+        folder,
+        demo,
+        quit,
+        default_theme,
+    })
 }
 
 #[cfg(test)]
@@ -349,7 +423,8 @@ mod tests {
             Ok(Launch {
                 folder: None,
                 demo: false,
-                quit: false
+                quit: false,
+                default_theme: false
             })
         );
         assert_eq!(
@@ -357,7 +432,8 @@ mod tests {
             Ok(Launch {
                 folder: None,
                 demo: true,
-                quit: false
+                quit: false,
+                default_theme: false
             })
         );
         assert_eq!(
@@ -371,7 +447,8 @@ mod tests {
             Ok(Launch {
                 folder: Some(dir.path().into()),
                 demo: true,
-                quit: false
+                quit: false,
+                default_theme: false
             })
         );
     }
@@ -383,7 +460,8 @@ mod tests {
             Ok(Launch {
                 folder: None,
                 demo: false,
-                quit: true
+                quit: true,
+                default_theme: false
             })
         );
         let dir = tempfile::tempdir().unwrap();
@@ -395,6 +473,62 @@ mod tests {
         assert_eq!(
             parse(&args(&[path, "--quit"])),
             Err("--quit takes no folder".into())
+        );
+    }
+
+    #[test]
+    fn default_theme_is_a_known_option() {
+        assert_eq!(
+            parse(&args(&["--default-theme"])),
+            Ok(Launch {
+                folder: None,
+                demo: false,
+                quit: false,
+                default_theme: true
+            })
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        for list in [[path, "--default-theme"], ["--default-theme", path]] {
+            assert_eq!(
+                parse(&args(&list)),
+                Ok(Launch {
+                    folder: Some(dir.path().into()),
+                    demo: false,
+                    quit: false,
+                    default_theme: true
+                })
+            );
+        }
+        for list in [["--quit", "--default-theme"], ["--default-theme", "--quit"]] {
+            assert_eq!(
+                parse(&args(&list)),
+                Err("--quit takes no --default-theme".into())
+            );
+        }
+    }
+
+    #[test]
+    fn a_second_launch_passes_default_theme_on_to_the_running_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().to_str().unwrap();
+        let asked = parse(&args(&["--default-theme", path])).unwrap();
+        assert_eq!(
+            show_ask(&asked, Some("token-1".into())),
+            Ask::Show {
+                token: Some("token-1".into()),
+                folder: Some(dir.path().into()),
+                default_theme: true,
+            }
+        );
+        let plain = parse(&[]).unwrap();
+        assert_eq!(
+            show_ask(&plain, None),
+            Ask::Show {
+                token: None,
+                folder: None,
+                default_theme: false,
+            }
         );
     }
 

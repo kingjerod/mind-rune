@@ -4,13 +4,16 @@
 #![allow(dead_code, reason = "helpers for the view tests of Tasks 11 to 17")]
 
 use std::cell::RefCell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use mr_agent::{FakeStep, SessionCommand, SessionEvent, SessionId, StoredSession, TurnSummary};
 use mr_core::{FromBackend, GroupId, Leaving, Phase, Place, SessionKey};
 use rune::clipboard::MemoryClipboard;
+use rune::prefs::Prefs;
 use rune::{ClipboardContent, ClipboardImage, ElementInfo, Env, Key, KeyEvent, Mods, Runtime};
 
+use crate::appearance::shared;
+use crate::appearance_window::{self, AppearanceWindow, Link};
 use crate::glue::{self, SessionView, Ui};
 use crate::{demo, view};
 
@@ -28,7 +31,7 @@ pub fn window(scene: &str) -> Runtime<Ui> {
     window_sized(scene, (1200.0, 800.0))
 }
 
-/// [`window`] at `size`, width by height in points.
+/// [`appearance_window`] at `size`, width by height in points.
 pub fn window_sized(scene: &str, size: (f32, f32)) -> Runtime<Ui> {
     let Some((_, run_scene)) = demo::SCENES.iter().find(|(name, _)| *name == scene) else {
         panic!("no scene {scene:?}");
@@ -55,6 +58,182 @@ pub fn runtime(ui: Ui, size: (f32, f32)) -> Runtime<Ui> {
     rt
 }
 
+/// The Appearance window alone at its own size, dark, scale 1, on its own demo data
+/// ([`AppearanceWindow::demo`]) with `scene` of [`appearance_window::SCENES`] run and three
+/// frames stepped.
+pub fn appearance_window(scene: &str) -> Runtime<AppearanceWindow> {
+    appearance_window_sized(scene, appearance_window::SIZE)
+}
+
+/// [`appearance_window`] at `size`, width by height in points.
+pub fn appearance_window_sized(scene: &str, size: (f32, f32)) -> Runtime<AppearanceWindow> {
+    let Some((_, run_scene)) = appearance_window::SCENES
+        .iter()
+        .find(|(name, _)| *name == scene)
+    else {
+        panic!("no scene {scene:?} of the Appearance window");
+    };
+    let mut state = AppearanceWindow::demo();
+    run_scene(&mut state);
+    let mut rt = appearance_window_runtime(state, size);
+    step(&mut rt);
+    rt
+}
+
+/// The Appearance window over `state` at `size`, as [`appearance_window`] opens it, with no
+/// frame run yet, and a clipboard in memory of its own.
+pub fn appearance_window_runtime(
+    state: AppearanceWindow,
+    size: (f32, f32),
+) -> Runtime<AppearanceWindow> {
+    let env = Env {
+        system_dark: true,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(state, appearance_window::view, size, env);
+    rt.on_key = Some(appearance_window::on_key);
+    rt.use_clipboard(&rune::clipboard::memory());
+    rt
+}
+
+/// The main window and the Appearance window over one set of appearance data, as a run has
+/// them. Between turns the data rests in the slot of `appearance::shared`; each turn of a side
+/// ([`Pair::main`], [`Pair::window`]) moves it into that side's state and back, as
+/// `App::turn_scope` does. The wakes a side asked of the other
+/// ([`crate::appearance_window::Link::wake`]) and the handlers it sent it
+/// ([`crate::appearance_window::Link::send`]) are carried out as the other's next turn begins,
+/// as Rune's are before its next frame. The slot is one per thread: two live pairs on one test
+/// thread would share it, so a test builds one at a time.
+pub struct Pair {
+    pub main: Runtime<Ui>,
+    pub window: Runtime<AppearanceWindow>,
+    /// How many of the Appearance window's wakes the main window has taken, and of the main
+    /// window's the Appearance window.
+    main_woken: u32,
+    window_woken: u32,
+}
+
+impl Pair {
+    /// The main window over `main`, its first turn over, with the Appearance window beside it
+    /// at its own size, three frames stepped, its font lists showing the demo's fonts.
+    pub fn of(main: Runtime<Ui>) -> Pair {
+        Pair::sized(main, appearance_window::SIZE)
+    }
+
+    /// [`Pair::of`], the Appearance window at `size`.
+    pub fn sized(mut main: Runtime<Ui>, size: (f32, f32)) -> Pair {
+        shared::leave(&mut main.state);
+        let state = AppearanceWindow {
+            fonts: demo::fonts(),
+            ..AppearanceWindow::new(Link::none())
+        };
+        let window = appearance_window_runtime(state, size);
+        let mut pair = Pair {
+            main,
+            window,
+            main_woken: 0,
+            window_woken: 0,
+        };
+        pair.window(step);
+        pair
+    }
+
+    /// A turn of the main window: `f` on it, with the data in its state.
+    pub fn main<R>(&mut self, f: impl FnOnce(&mut Runtime<Ui>) -> R) -> R {
+        shared::enter(&mut self.main.state);
+        let asked = self.window.state.main.asked().wakes;
+        if asked > self.main_woken {
+            self.main_woken = asked;
+            self.main.update_if(|_, tx| {
+                tx.instant();
+                true
+            });
+        }
+        for handler in self.window.state.main.take_sent() {
+            self.main.update(handler);
+        }
+        let result = f(&mut self.main);
+        shared::leave(&mut self.main.state);
+        result
+    }
+
+    /// A turn of the Appearance window: `f` on it, with the data in its state.
+    pub fn window<R>(&mut self, f: impl FnOnce(&mut Runtime<AppearanceWindow>) -> R) -> R {
+        shared::enter(&mut self.window.state);
+        let asked = self.main.state.appearance_window.asked().wakes;
+        if asked > self.window_woken {
+            self.window_woken = asked;
+            self.window.update_if(|_, tx| {
+                tx.instant();
+                true
+            });
+        }
+        for handler in self.main.state.appearance_window.take_sent() {
+            self.window.update(handler);
+        }
+        let result = f(&mut self.window);
+        shared::leave(&mut self.window.state);
+        result
+    }
+}
+
+/// The main window's states of the Appearance window's scenes: what each of them does to the
+/// data, done to the `working` scene's.
+const PAIR_SCENES: &[(&str, demo::Scene)] = &[
+    ("appearance", demo::shows_built_in::<Ui>),
+    ("appearance-theme", demo::shows_harbour::<Ui>),
+    ("appearance-picker", demo::picks_a_colour::<Ui>),
+];
+
+/// The main window of the `working` scene at 1200 by 800 and the Appearance window beside it
+/// at its own size ([`Pair`]), with `scene` of the Appearance window's done to their data.
+pub fn pair(scene: &str) -> Pair {
+    pair_sized(scene, (1200.0, 800.0), appearance_window::SIZE)
+}
+
+/// [`pair`], the main window at `size` and the Appearance window at `window_size`.
+pub fn pair_sized(scene: &str, size: (f32, f32), window_size: (f32, f32)) -> Pair {
+    let Some((_, run_scene)) = PAIR_SCENES.iter().find(|(name, _)| *name == scene) else {
+        panic!("no scene {scene:?} of the Appearance window");
+    };
+    let Some((_, working)) = demo::SCENES.iter().find(|(name, _)| *name == "working") else {
+        panic!("no scene \"working\"");
+    };
+    let mut ui = demo::ui();
+    working(&mut ui);
+    run_scene(&mut ui);
+    let mut main = runtime(ui, size);
+    step(&mut main);
+    Pair::sized(main, window_size)
+}
+
+/// The demo window over settings kept in `dir` at 1200 by 800, on the main screen with nothing
+/// open, its backend started; with `default_theme` it wears the built-in themes, as a launch
+/// with `--default-theme` does.
+pub fn main_in(dir: &Path, default_theme: bool) -> Runtime<Ui> {
+    let mut ui = demo::ui_with(None, prefs_in(dir));
+    if default_theme {
+        ui.appearance.wear_built_in();
+    }
+    glue::setup(&mut ui, std::sync::Arc::new(|| {}));
+    let mut rt = runtime(ui, (1200.0, 800.0));
+    for _ in 0..50 {
+        if rt.state.app.screen == mr_core::Screen::Main {
+            break;
+        }
+        step(&mut rt);
+    }
+    assert_eq!(rt.state.app.screen, mr_core::Screen::Main);
+    step(&mut rt);
+    rt
+}
+
+/// The main window over settings kept in `dir` ([`main_in`]) and the Appearance window beside
+/// it at `size`, the screen shut.
+pub fn pair_in(dir: &Path, default_theme: bool, size: (f32, f32)) -> Pair {
+    Pair::sized(main_in(dir, default_theme), size)
+}
+
 /// `mr-tile-{n}/{inner}`, the path [`find`], [`rect`] and [`click`] take to something inside
 /// `key`'s tile. Rune takes a key path only when its leading keys are the element's nearest
 /// keyed ancestors, which a tile seldom is: never hand this to a Rune lookup.
@@ -63,7 +242,7 @@ pub fn tile(key: SessionKey, inner: &str) -> String {
 }
 
 /// The drawn rectangle `[x, y, w, h]` of the element `key` names, as [`find`] picks it.
-pub fn rect(rt: &Runtime<Ui>, key: &str) -> Option<[f32; 4]> {
+pub fn rect<S: 'static>(rt: &Runtime<S>, key: &str) -> Option<[f32; 4]> {
     match key.split_once('/') {
         Some((tile, _)) if tile.starts_with("mr-tile-") => element(rt, key).map(|e| e.rect),
         _ => rt.presented(key).map(|(rect, _)| rect),
@@ -71,7 +250,7 @@ pub fn rect(rt: &Runtime<Ui>, key: &str) -> Option<[f32; 4]> {
 }
 
 /// The element a path from [`tile`] names, as [`find`] picks it.
-pub fn element(rt: &Runtime<Ui>, key: &str) -> Option<ElementInfo> {
+pub fn element<S: 'static>(rt: &Runtime<S>, key: &str) -> Option<ElementInfo> {
     let (tile, inner) = key.split_once('/')?;
     rt.elements()
         .into_iter()
@@ -81,7 +260,7 @@ pub fn element(rt: &Runtime<Ui>, key: &str) -> Option<ElementInfo> {
 /// The centre of the element `key` names: as `Runtime::find` takes it, or, for a path from
 /// [`tile`], the first element inside that tile whose own key path ends with `inner`. Rune's
 /// key paths name an element by its nearest keyed ancestors only, which a tile seldom is.
-pub fn find(rt: &Runtime<Ui>, key: &str) -> Option<(f32, f32)> {
+pub fn find<S: 'static>(rt: &Runtime<S>, key: &str) -> Option<(f32, f32)> {
     match key.split_once('/') {
         Some((tile, _)) if tile.starts_with("mr-tile-") => {
             rect(rt, key).map(|[x, y, w, h]| (x + w / 2.0, y + h / 2.0))
@@ -164,7 +343,7 @@ pub fn tile_has_text(rt: &Runtime<Ui>, key: SessionKey, part: &str) -> bool {
 
 /// Moves the pointer onto the element `key` names ([`find`]), presses and releases, and runs a
 /// frame.
-pub fn click(rt: &mut Runtime<Ui>, key: &str) {
+pub fn click<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     let Some((x, y)) = find(rt, key) else {
         panic!("no element keyed {key:?}");
     };
@@ -283,7 +462,7 @@ pub fn group_of(rt: &Runtime<Ui>, key: SessionKey) -> GroupId {
 }
 
 /// Whether an element keyed exactly `key` is drawn and not on its way out.
-pub fn drawn(rt: &Runtime<Ui>, key: &str) -> bool {
+pub fn drawn<S: 'static>(rt: &Runtime<S>, key: &str) -> bool {
     rt.elements()
         .into_iter()
         .any(|e| !e.exiting && e.key.as_deref() == Some(key))
@@ -293,7 +472,7 @@ pub fn drawn(rt: &Runtime<Ui>, key: &str) -> bool {
 /// picker's trigger (which shows the chosen option's text too), and runs a frame. When several
 /// match, the last in tree order is clicked: an open picker's list, in the overlay layer, comes
 /// after everything under it.
-pub fn click_text(rt: &mut Runtime<Ui>, text: &str) {
+pub fn click_text<S: 'static>(rt: &mut Runtime<S>, text: &str) {
     let Some(target) = rt
         .elements()
         .into_iter()
@@ -359,7 +538,7 @@ pub fn png(width: u32, height: u32) -> Vec<u8> {
 }
 
 /// Types `text` into whatever has focus, one key per character, and runs a frame.
-pub fn type_text(rt: &mut Runtime<Ui>, text: &str) {
+pub fn type_text<S: 'static>(rt: &mut Runtime<S>, text: &str) {
     for c in text.chars() {
         rt.key(KeyEvent {
             key: Key::Text(c.to_string()),
@@ -370,25 +549,25 @@ pub fn type_text(rt: &mut Runtime<Ui>, text: &str) {
 }
 
 /// Presses `key` with no modifiers and runs a frame.
-pub fn press(rt: &mut Runtime<Ui>, key: Key) {
+pub fn press<S: 'static>(rt: &mut Runtime<S>, key: Key) {
     press_with(rt, key, Mods::default());
 }
 
 /// Presses `key` with `mods` held and runs a frame.
-pub fn press_with(rt: &mut Runtime<Ui>, key: Key, mods: Mods) {
+pub fn press_with<S: 'static>(rt: &mut Runtime<S>, key: Key, mods: Mods) {
     rt.key(KeyEvent { key, mods });
     rt.frame(FRAME);
 }
 
 /// Three frames of 16 ms.
-pub fn step(rt: &mut Runtime<Ui>) {
+pub fn step<S: 'static>(rt: &mut Runtime<S>) {
     for _ in 0..3 {
         rt.frame(FRAME);
     }
 }
 
 /// The text of every visible element, in tree order.
-pub fn texts(rt: &Runtime<Ui>) -> Vec<String> {
+pub fn texts<S: 'static>(rt: &Runtime<S>) -> Vec<String> {
     rt.elements()
         .into_iter()
         .filter(|e| !e.exiting && e.visible[2] > 0.0 && e.visible[3] > 0.0)
@@ -397,7 +576,7 @@ pub fn texts(rt: &Runtime<Ui>) -> Vec<String> {
 }
 
 /// Whether a visible element's text contains `part`.
-pub fn has_text(rt: &Runtime<Ui>, part: &str) -> bool {
+pub fn has_text<S: 'static>(rt: &Runtime<S>, part: &str) -> bool {
     texts(rt).iter().any(|t| t.contains(part))
 }
 
@@ -548,6 +727,20 @@ pub fn model_key(rt: &Runtime<Ui>, part: &str) -> String {
 pub fn mode_key(rt: &Runtime<Ui>, part: &str) -> String {
     let key = focused(rt).expect("a session is shown");
     format!("mr-mode-{}-{part}", key.0)
+}
+
+/// Settings kept in `dir`, as the app keeps its own in the settings folder: `dir` stands for
+/// that folder, so the themes folder is `dir/mindrune/themes`.
+pub fn prefs_in(dir: &Path) -> Prefs {
+    Prefs::at(dir.join("mindrune").join("prefs.json"))
+}
+
+/// Writes `json` to the file `file` of the themes folder of [`prefs_in`]`(dir)`, making the
+/// folder.
+pub fn put(dir: &Path, file: &str, json: &str) {
+    let themes = dir.join("mindrune").join("themes");
+    std::fs::create_dir_all(&themes).unwrap();
+    std::fs::write(themes.join(file), json).unwrap();
 }
 
 /// Pumps the demo's fake until `done` holds. Panics when it never does.

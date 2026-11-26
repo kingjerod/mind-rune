@@ -26,3 +26,4 @@ pub use event::{
 pub use fake::{FakeAgent, FakeStep};
 pub use ids::{RequestId, SessionId, ToolCallId};
 pub use tasks::{MAX_STEP_TEXT, MAX_STEPS, TaskChange, TaskList, TaskStatus, TaskStep, step_text};
+pub use text::plain_text;

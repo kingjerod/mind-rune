@@ -10,6 +10,7 @@
 //! ([`line_version`]).
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use mr_core::{
     Effect, GroupId, Line, Mark, Place, Row, Section, SessionKey, SidebarModel, SidebarView, Spot,
@@ -25,7 +26,7 @@ use rune_kit::{
 use rune_theme_opencode::icons::PLUS;
 
 use crate::glue::{self, DropTarget, MenuTarget, Renaming, SideMenu, Ui};
-use crate::theme::{self, Pair};
+use crate::theme::{self, Look, Pair};
 use crate::view::{deleted, drag, folder};
 
 /// Rows and headers sit this far in from the list's sides, as the kit's do.
@@ -44,12 +45,18 @@ const RENAME: &str = "mr-group-rename";
 /// The field a session's name is edited in, in its row.
 const ROW_RENAME: &str = "mr-row-rename";
 
+/// The height of a line of the list drawn in `kit`: the kit's sidebar row's, grown with the
+/// text.
+pub(super) fn row_height(kit: &Kit) -> f32 {
+    theme::grown(kit, ROW_HEIGHT)
+}
+
 /// The mark on the header of the group a dragged row would drop into, and how thick it is.
 const TARGET: &str = "mr-group-target";
 const TARGET_WIDTH: f32 = 2.0;
 
 /// The list of groups and sessions, for the kit's `Sidebar`, whose list it goes in: one row of
-/// [`ROW_HEIGHT`] per line of the model.
+/// [`row_height`] per line of the model.
 ///
 /// The rows are the virtual rows of a growth stack of this app's own rather than
 /// `Sidebar::virtual_rows`, which takes no version: without one, Rune asks every row's key on
@@ -57,10 +64,10 @@ const TARGET_WIDTH: f32 = 2.0;
 /// Up and Down) holds its rows.
 ///
 /// An empty Deleted view says so in one muted line instead.
-pub fn list(ui: &Ui, kit: &'static Kit) -> El {
+pub fn list(ui: &Ui, look: &Arc<Look>) -> El {
     let model = &ui.app.sidebar;
     if model.view == SidebarView::Deleted && model.lines.is_empty() {
-        return muted_line("Nothing is deleted.", kit).key("mr-deleted-empty");
+        return muted_line("Nothing is deleted.", look).key("mr-deleted-empty");
     }
     col()
         .key("mr-sidebar-rows")
@@ -68,15 +75,18 @@ pub fn list(ui: &Ui, kit: &'static Kit) -> El {
         .growth(GrowthSpec::default())
         .virtual_rows(
             ui.app.sidebar.lines.len(),
-            ROW_HEIGHT,
+            row_height(look),
             |ui: &Ui, i| Cow::Owned(line_key(&ui.app.sidebar, ui.app.sidebar.lines[i])),
-            move |ui: &Ui, i| {
-                let line = ui.app.sidebar.lines[i];
-                memo(
-                    line_key(&ui.app.sidebar, line),
-                    line_version(ui, line),
-                    || build_line(ui, line, kit),
-                )
+            {
+                let look = Arc::clone(look);
+                move |ui: &Ui, i| {
+                    let line = ui.app.sidebar.lines[i];
+                    memo(
+                        line_key(&ui.app.sidebar, line),
+                        line_version(ui, line, &look),
+                        || build_line(ui, line, &look),
+                    )
+                }
             },
         )
         .virtual_rows_version(ui.app.sidebar_version)
@@ -84,9 +94,14 @@ pub fn list(ui: &Ui, kit: &'static Kit) -> El {
 
 /// What `line` is drawn from: the model; for the header or the row whose name is being
 /// edited, the field, which changes with every key while the model holds the old name until it
-/// is kept; and for a header, whether a dragged row would drop into its group ([`drop_group`]),
-/// so that a drag moving over the list rebuilds only the headers it marks.
-fn line_version(ui: &Ui, line: Line) -> (u64, Option<&TextEdit>, bool, bool) {
+/// is kept; for a header, whether a dragged row would drop into its group ([`drop_group`]),
+/// so that a drag moving over the list rebuilds only the headers it marks; and the look it is
+/// drawn in (`Look::id`).
+fn line_version<'a>(
+    ui: &'a Ui,
+    line: Line,
+    look: &Look,
+) -> (u64, Option<&'a TextEdit>, bool, bool, u64) {
     let sections = &ui.app.sidebar.sections;
     let editing = match (line, &ui.renaming) {
         (Line::Header(s), Some(Renaming::Group(id))) => *id == sections[s].id,
@@ -100,6 +115,7 @@ fn line_version(ui: &Ui, line: Line) -> (u64, Option<&TextEdit>, bool, bool) {
         editing.then_some(&ui.rename),
         target,
         selected,
+        look.id,
     )
 }
 
@@ -160,26 +176,26 @@ fn header_key(id: &GroupId) -> String {
     format!("mr-group-{}", id.key_text())
 }
 
-fn build_line(ui: &Ui, line: Line, kit: &Kit) -> El {
+fn build_line(ui: &Ui, line: Line, look: &Look) -> El {
     #[cfg(test)]
     LINE_BUILDS.with(|builds| builds.set(builds.get() + 1));
     let model = &ui.app.sidebar;
     if model.view == SidebarView::Deleted {
-        return deleted_line(model, line, kit);
+        return deleted_line(model, line, look);
     }
     match line {
-        Line::Header(s) => header(ui, &model.sections[s], kit),
+        Line::Header(s) => header(ui, &model.sections[s], look),
         Line::Row(s, r) => {
             let row = &model.sections[s].rows[r];
             if ui.renaming == Some(Renaming::Row(row.key)) {
-                return renaming_row(ui, row, kit);
+                return renaming_row(ui, row, look);
             }
             // The focused tile's row is the selected one, unless the arrow keys passed onto
             // another tile's; the other tiles' rows carry the hover fill at rest, so they read
             // as open and not as selected.
             let selected = is_selected(ui, row);
-            let built = if let Some(pair) = theme::pair_of(row.mark) {
-                coloured_row(row, selected, pair, kit)
+            let built = if let Some(pair) = theme::pair_of(look, row.mark) {
+                coloured_row(row, selected, pair, look)
             } else {
                 let mut built = SidebarRow::new(row.title.clone()).selected(selected);
                 if let Some(folder) = &row.folder_label {
@@ -188,9 +204,12 @@ fn build_line(ui: &Ui, line: Line, kit: &Kit) -> El {
                 if let Some(status) = status(row.mark) {
                     built = built.status(status);
                 }
-                let built = built.on_select(select(row.key)).build(kit);
+                let built = built
+                    .height(row_height(look))
+                    .on_select(select(row.key))
+                    .build(look);
                 if row.shown && !selected {
-                    built.fill(kit.c.hover)
+                    built.fill(look.c.hover)
                 } else {
                     built
                 }
@@ -203,31 +222,31 @@ fn build_line(ui: &Ui, line: Line, kit: &Kit) -> El {
         Line::ShowOlder(s) => {
             let section = &model.sections[s];
             let id = section.id.clone();
-            press_line(format!("Show older ({})", section.older), kit).on_press_tx(
+            press_line(format!("Show older ({})", section.older), look).on_press_tx(
                 move |ui: &mut Ui, _: &mut Tx| {
                     let effects = ui.app.show_older(&id);
                     glue::run(ui, effects);
                 },
             )
         }
-        Line::Loading => muted_line("Loading sessions…", kit),
+        Line::Loading => muted_line("Loading sessions…", look),
         Line::OlderGroups => {
             let words = if model.older_groups_open {
                 "Hide older groups".to_string()
             } else {
                 format!("Older groups ({})", model.older_groups)
             };
-            press_line(words, kit).on_press_tx(|ui: &mut Ui, _: &mut Tx| {
+            press_line(words, look).on_press_tx(|ui: &mut Ui, _: &mut Tx| {
                 let effects = ui.app.toggle_older_groups();
                 glue::run(ui, effects);
             })
         }
-        Line::NewGroup => new_group_line(kit).on_press_tx(|ui: &mut Ui, tx: &mut Tx| {
+        Line::NewGroup => new_group_line(look).on_press_tx(|ui: &mut Ui, tx: &mut Tx| {
             let (id, effects) = ui.app.new_group("");
             glue::run(ui, effects);
             start_rename(ui, tx, Renaming::Group(id));
         }),
-        Line::HiddenGroups => press_line(format!("Hidden groups ({})", model.hidden.len()), kit)
+        Line::HiddenGroups => press_line(format!("Hidden groups ({})", model.hidden.len()), look)
             .on_press_tx(|ui: &mut Ui, _: &mut Tx| {
                 ui.side_menu = Some(SideMenu {
                     target: MenuTarget::HiddenGroups,
@@ -262,6 +281,7 @@ fn deleted_row(row: &Row, kit: &Kit) -> El {
     let target = MenuTarget::Deleted(row.key);
     SidebarRow::new(row.title.clone())
         .detail(detail)
+        .height(row_height(kit))
         .on_select(press_menu(target.clone()))
         .build(kit)
         .on_key(key_menu(target.clone()))
@@ -284,7 +304,7 @@ fn deleted_header(section: &Section, kit: &Kit) -> El {
     let header = row()
         .label(section.name.clone())
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(row_height(kit))
         .pt(4.0)
         .px(INSET)
         .center_y()
@@ -433,13 +453,13 @@ fn open_menu(target: MenuTarget) -> impl Fn(&mut Ui, PointerPress, &mut Tx) + 's
 /// `SidebarRow::build` builds one, since the kit's own field takes a key of the kit's. It is
 /// no stop for the list's arrow keys while the field is there; a secondary press opens its
 /// menu.
-fn renaming_row(ui: &Ui, session: &Row, kit: &Kit) -> El {
-    let c = &kit.c;
-    let pair = theme::pair_of(session.mark);
-    let mut field = name_field(&ui.rename, ROW_RENAME, "Session name", kit.ty.ui, kit)
+fn renaming_row(ui: &Ui, session: &Row, look: &Look) -> El {
+    let c = &look.c;
+    let pair = theme::pair_of(look, session.mark);
+    let mut field = name_field(&ui.rename, ROW_RENAME, "Session name", look.ty.ui, look)
         .focus_return("sidebar-list");
     if let Some(pair) = pair {
-        field = field.color(pair.ink).caret(pair.ink, kit.selection());
+        field = field.color(pair.ink).caret(pair.ink, look.selection());
     }
     let fill = match pair {
         Some(pair) => pair.fill,
@@ -450,23 +470,23 @@ fn renaming_row(ui: &Ui, session: &Row, kit: &Kit) -> El {
     row()
         .label(session.title.clone())
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(row_height(look))
         .px(INSET)
         .gap(6.0)
         .center_y()
-        .radius(kit.radius.md)
+        .radius(look.radius.md)
         .fill(fill)
         .child(field)
         .children(session.folder_label.as_ref().map(|folder| {
             text(folder.clone())
                 .key("mr-row-folder")
-                .font(kit.ty.small)
+                .font(look.ty.small)
                 .color(pair.map_or(c.text_faint, |pair| pair.ink))
                 .a11y_hidden()
         }))
         .children(
             pair.is_none()
-                .then(|| mark_slot(session.mark, kit))
+                .then(|| mark_slot(session.mark, look))
                 .flatten(),
         )
         .on_secondary_press(open_menu(MenuTarget::Row(session.key)))
@@ -496,7 +516,7 @@ fn coloured_row(session: &Row, selected: bool, pair: Pair, kit: &Kit) -> El {
         .label(session.title.clone())
         .description(said.join(", "))
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(row_height(kit))
         .px(INSET)
         .gap(6.0)
         .center_y()
@@ -543,27 +563,27 @@ fn status(mark: Mark) -> Option<RowStatus> {
 /// text field. Like the kit's, it is for the pointer only: the list's arrow keys pass over it
 /// to the next session's row, and since they press what they reach they would fold groups as
 /// they passed.
-fn header(ui: &Ui, section: &Section, kit: &Kit) -> El {
-    let c = &kit.c;
+fn header(ui: &Ui, section: &Section, look: &Look) -> El {
+    let c = &look.c;
     let renaming = matches!(&ui.renaming, Some(Renaming::Group(id)) if *id == section.id);
     let glyph = if section.collapsed {
-        kit.glyph.triangle_right
+        look.glyph.triangle_right
     } else {
-        kit.glyph.triangle_down
+        look.glyph.triangle_down
     };
     let name = if renaming {
         name_field(
             &ui.rename,
             RENAME,
             "Group name",
-            kit.ty.text_xsmall_medium,
-            kit,
+            look.ty.text_xsmall_medium,
+            look,
         )
         .focus_return("sidebar-list")
     } else {
         text(section.name.clone())
             .key("mr-group-name")
-            .font(kit.ty.text_xsmall_medium)
+            .font(look.ty.text_xsmall_medium)
             .color(c.text_muted)
             .truncate()
             .shrink()
@@ -583,12 +603,12 @@ fn header(ui: &Ui, section: &Section, kit: &Kit) -> El {
     let mut header = row()
         .label(section.name.clone())
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(row_height(look))
         .pt(4.0)
         .px(INSET)
         .center_y()
-        .radius(kit.radius.md);
-    let mark = target_mark(ui, &section.id, kit);
+        .radius(look.radius.md);
+    let mark = target_mark(ui, &section.id, look);
     if mark.is_some() {
         header = header.fill(c.pressed);
     }
@@ -602,13 +622,13 @@ fn header(ui: &Ui, section: &Section, kit: &Kit) -> El {
             .child(el().key("mr-spacer").grow(1.0).a11y_hidden())
     };
     if section.collapsed
-        && let Some(mark) = mark_slot(section.mark, kit)
+        && let Some(mark) = mark_slot(section.mark, look)
     {
         header = header.child(mark);
     }
-    header = header.child(add_button(section, kit));
+    header = header.child(add_button(section, look));
     if let Some(color) = mark {
-        header = header.child(target_ring(color, kit));
+        header = header.child(target_ring(color, look));
     }
     let menu = open_menu(MenuTarget::Group(section.id.clone()));
     if renaming {
@@ -616,7 +636,7 @@ fn header(ui: &Ui, section: &Section, kit: &Kit) -> El {
     }
     let id: GroupId = section.id.clone();
     let collapsed = section.collapsed;
-    kit.interactive(header.on_press_tx(move |ui: &mut Ui, _: &mut Tx| {
+    look.interactive(header.on_press_tx(move |ui: &mut Ui, _: &mut Tx| {
         let effects = ui.app.collapse_group(&id, !collapsed);
         glue::run(ui, effects);
     }))
@@ -698,19 +718,19 @@ fn new_session(ui: &mut Ui, tx: &mut Tx, id: &GroupId, side: bool) {
 
 /// The colour of a session's mark: the kit's spinner colour while it works, the fill of its
 /// pair while it is ready or needs input; none for no mark.
-pub(super) fn mark_color(mark: Mark, kit: &Kit) -> Option<Color> {
+pub(super) fn mark_color(mark: Mark, look: &Look) -> Option<Color> {
     match mark {
-        Mark::Working => Some(kit.c.icon_muted),
-        _ => theme::pair_of(mark).map(|pair| pair.fill),
+        Mark::Working => Some(look.c.icon_muted),
+        _ => theme::pair_of(look, mark).map(|pair| pair.fill),
     }
 }
 
 /// A header's mark, keyed `mr-mark`: the kit's spinner while a session works, else a dot in
 /// the fill of the mark's pair.
-fn mark_slot(mark: Mark, kit: &Kit) -> Option<El> {
-    let color = mark_color(mark, kit)?;
+fn mark_slot(mark: Mark, look: &Look) -> Option<El> {
+    let color = mark_color(mark, look)?;
     let drawn = match mark {
-        Mark::Working => Spinner::new().size(12.0).color(color).build(kit),
+        Mark::Working => Spinner::new().size(12.0).color(color).build(look),
         _ => el().size(7.0, 7.0).radius(3.5).fill(color),
     };
     Some(
@@ -725,14 +745,19 @@ fn mark_slot(mark: Mark, kit: &Kit) -> Option<El> {
 
 /// A line of muted text, as wide as a row and as high.
 fn muted_line(words: impl Into<String>, kit: &Kit) -> El {
-    row().w_full().h(ROW_HEIGHT).px(INSET).center_y().child(
-        text(words.into())
-            .key("mr-side-line-text")
-            .font(kit.ty.small)
-            .color(kit.c.text_muted)
-            .truncate()
-            .shrink(),
-    )
+    row()
+        .w_full()
+        .h(row_height(kit))
+        .px(INSET)
+        .center_y()
+        .child(
+            text(words.into())
+                .key("mr-side-line-text")
+                .font(kit.ty.small)
+                .color(kit.c.text_muted)
+                .truncate()
+                .shrink(),
+        )
 }
 
 /// A muted line the pointer presses. Like a header, it is not a stop for the list's arrow keys,
@@ -753,7 +778,7 @@ fn new_group_line(kit: &Kit) -> El {
     let line = row()
         .label("New group")
         .w_full()
-        .h(ROW_HEIGHT)
+        .h(row_height(kit))
         .px(INSET)
         .gap(6.0)
         .center_y()
@@ -1104,9 +1129,9 @@ mod tests {
             return Some("working");
         }
         parts.iter().find_map(|e| {
-            if e.fill == theme::needs_input().fill {
+            if e.fill == theme::kit(true).needs_input.fill {
                 Some("needs you")
-            } else if e.fill == theme::ready().fill {
+            } else if e.fill == theme::kit(true).ready.fill {
                 Some("finished")
             } else {
                 None
@@ -2734,13 +2759,13 @@ mod tests {
         testkit::click(&mut rt, &asking);
         testkit::step(&mut rt);
         assert!(selected(&rt, &asking));
-        assert_eq!(fill(&mut rt, &asking), theme::needs_input().fill);
+        assert_eq!(fill(&mut rt, &asking), theme::kit(true).needs_input.fill);
         // The row it passed back to is selected and grey again.
         let garden = row(titled(&rt, GARDEN));
         testkit::click(&mut rt, &garden);
         testkit::step(&mut rt);
         assert_eq!(fill(&mut rt, &garden), theme::kit(true).c.pressed);
-        assert_eq!(fill(&mut rt, &asking), theme::needs_input().fill);
+        assert_eq!(fill(&mut rt, &asking), theme::kit(true).needs_input.fill);
         // Under the pointer it keeps its colour, while a grey row takes the hover.
         let hovered = |rt: &mut Runtime<Ui>, key: &str| {
             let (x, y) = testkit::find(rt, key).unwrap();
@@ -2761,7 +2786,7 @@ mod tests {
         );
         let (hover, colour) = hovered(&mut rt, &asking);
         assert_eq!(hover, 0.0, "no hover over the colour");
-        assert_eq!(colour, theme::needs_input().fill);
+        assert_eq!(colour, theme::kit(true).needs_input.fill);
     }
 
     /// What is drawn inside the row keyed `key`: the keys of its parts.
@@ -2787,7 +2812,7 @@ mod tests {
         testkit::click(&mut rt, &asking);
         testkit::step(&mut rt);
         assert!(selected(&rt, &asking));
-        assert_eq!(fill(&mut rt, &asking), theme::needs_input().fill);
+        assert_eq!(fill(&mut rt, &asking), theme::kit(true).needs_input.fill);
         assert_eq!(parts(&mut rt, &asking), resting, "no ring, no border");
 
         // The arrow keys come onto it and select it: the same.
@@ -2801,7 +2826,7 @@ mod tests {
         testkit::press(&mut rt, Key::Up);
         testkit::step(&mut rt);
         assert_eq!(focused_key(&rt), Some(asking.clone()), "the arrow is on it");
-        assert_eq!(fill(&mut rt, &asking), theme::needs_input().fill);
+        assert_eq!(fill(&mut rt, &asking), theme::kit(true).needs_input.fill);
         assert_eq!(parts(&mut rt, &asking), resting);
     }
 
@@ -2873,7 +2898,10 @@ mod tests {
         let header = group(RUNE_CLAUDE);
         testkit::click(&mut rt, &header);
         testkit::step(&mut rt);
-        assert_eq!(dot(&mut rt, &header), Some(theme::needs_input().fill));
+        assert_eq!(
+            dot(&mut rt, &header),
+            Some(theme::kit(true).needs_input.fill)
+        );
         assert_eq!(mark(&rt, &group(SKETCHES)), Some("working"));
         // A group whose strongest is a ready session shows the green.
         let resting = titled(&rt, "Fixing the contact form");
@@ -2883,15 +2911,15 @@ mod tests {
         let website = group(WEBSITE);
         testkit::click(&mut rt, &website);
         testkit::step(&mut rt);
-        assert_eq!(dot(&mut rt, &website), Some(theme::ready().fill));
+        assert_eq!(dot(&mut rt, &website), Some(theme::kit(true).ready.fill));
     }
 
     #[test]
     fn the_row_being_renamed_keeps_its_colour() {
         let mut rt = testkit::window("sessions");
         for (title, pair) in [
-            (NEEDS_YOU, theme::needs_input()),
-            (FINISHED, theme::ready()),
+            (NEEDS_YOU, theme::kit(true).needs_input),
+            (FINISHED, theme::kit(true).ready),
         ] {
             let key = titled(&rt, title);
             assert_eq!(fill(&mut rt, &row(key)), pair.fill);

@@ -1,6 +1,8 @@
 //! The shell: the sidebar, with the new-session button, the list of groups and sessions and the
-//! footer (the account, Quit and the usage), the main area beside it, and the right panel beside
-//! that.
+//! footer (the account, Appearance, Quit and the usage), the main area beside it, and the right
+//! panel beside that.
+
+use std::sync::Arc;
 
 use mr_core::{SidebarView, UsageLine, account_line, usage_lines};
 use rune::{El, KeyEvent, Tx, col, el, row, text};
@@ -10,8 +12,8 @@ use rune_kit::{Button, ButtonVariant, ControlSize, Kit, State};
 pub use rune_kit::shell::is_sidebar_toggle;
 
 use crate::glue::{self, Ui};
-use crate::theme::{self, USAGE_BAR_HEIGHT};
-use crate::view::{folder, panel, sidebar};
+use crate::theme::{self, Look, USAGE_BAR_HEIGHT};
+use crate::view::{appearance, folder, panel, sidebar};
 
 /// The key of the sidebar's "New session".
 pub const NEW_SESSION: &str = "mr-new-session";
@@ -25,12 +27,12 @@ pub fn is_panel_toggle(ev: &KeyEvent) -> bool {
 /// The sidebar on the left and the right panel, each of which the user can drag wider and
 /// collapse, and `main` between them, under the band that holds the panel's button at its
 /// right end.
-pub fn shell(ui: &Ui, kit: &'static Kit, main: El) -> El {
+pub fn shell(ui: &Ui, look: &Arc<Look>, main: El) -> El {
     SplitView::new(main)
-        .sidebar(&ui.sidebar, sidebar_pane, sidebar(ui, kit))
-        .inspector(&ui.panel, panel_pane, panel::panel(ui, kit))
-        .toolbar(Toolbar::new().trailing(panel::button(ui, kit)))
-        .build(kit)
+        .sidebar(&ui.sidebar, sidebar_pane, sidebar(ui, look))
+        .inspector(&ui.panel, panel_pane, panel::panel(ui, look))
+        .toolbar(Toolbar::new().trailing(panel::button(ui, look)))
+        .build(look)
 }
 
 fn sidebar_pane(ui: &mut Ui) -> &mut PaneState {
@@ -45,12 +47,12 @@ fn panel_pane(ui: &mut Ui) -> &mut PaneState {
 /// session", which asks for the new session's folder (`folder::ask`), with the folder picker's
 /// error under it while there is one, and in the Deleted view what becomes of what is there, with
 /// "Delete All"; the groups and their sessions, or those deleted; and the usage footer.
-fn sidebar(ui: &Ui, kit: &'static Kit) -> El {
+fn sidebar(ui: &Ui, look: &Arc<Look>) -> El {
     let header = col()
         .key("mr-sidebar-header")
         .w_full()
         .gap(4.0)
-        .child(switch(ui, kit));
+        .child(switch(ui, look));
     let header = match ui.app.sidebar_view() {
         SidebarView::Sessions => {
             let new_session = Button::new("New session")
@@ -58,19 +60,19 @@ fn sidebar(ui: &Ui, kit: &'static Kit) -> El {
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Large)
                 .on_press_tx(|ui: &mut Ui, tx: &mut Tx| folder::ask(ui, tx, None, false))
-                .build(kit)
+                .build(look)
                 .key(NEW_SESSION)
                 .w_full();
-            header.child(new_session).children(folder::error(ui, kit))
+            header.child(new_session).children(folder::error(ui, look))
         }
-        SidebarView::Deleted => header.child(deleted_header_line(ui, kit)),
+        SidebarView::Deleted => header.child(deleted_header_line(ui, look)),
     };
     Sidebar::new()
         .label("Sessions")
         .header(header)
-        .child(sidebar::list(ui, kit))
-        .footer(footer(ui, kit))
-        .build(kit)
+        .child(sidebar::list(ui, look))
+        .footer(footer(ui, look))
+        .build(look)
 }
 
 /// The two quiet buttons that switch the sidebar between the sessions and the Deleted view, the
@@ -139,9 +141,9 @@ fn deleted_header_line(ui: &Ui, kit: &Kit) -> El {
         .child(delete_all)
 }
 
-/// Who is signed in, with the button that quits at the right end of its line, then the two
-/// usage lines, each with its bar and reset wording. The button shows also when no account is
-/// known.
+/// Who is signed in, with the buttons that open the Appearance window and that quit at the right
+/// end of its line, then the two usage lines, each with its bar and reset wording. The buttons
+/// show also when no account is known.
 fn footer(ui: &Ui, kit: &Kit) -> El {
     let [session, weekly] = usage_lines(&ui.app.usage, ui.app.now_unix);
     let mut account = row()
@@ -177,7 +179,7 @@ fn footer(ui: &Ui, kit: &Kit) -> El {
         .px(8.0)
         .pt(6.0)
         .pb(4.0)
-        .child(account.child(quit))
+        .child(account.child(appearance::button(kit)).child(quit))
         .child(usage(&session, "mr-usage-session", kit))
         .child(usage(&weekly, "mr-usage-weekly", kit))
 }

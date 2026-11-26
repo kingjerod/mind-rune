@@ -10,6 +10,7 @@ mod groups;
 mod saved;
 mod session;
 mod sessions;
+pub mod theme;
 mod tiles;
 mod tools;
 mod usage;

@@ -10,6 +10,7 @@ use rune::{Align, El, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 use crate::glue::{self, Ui};
+use crate::theme::Look;
 use crate::view::{input, requests};
 
 /// What the conversation area says while the history is read.
@@ -82,7 +83,7 @@ fn middle_line(words: &str, ink: rune::Color, kit: &Kit) -> El {
 /// what continuing here means, and "Continue here", "Continue as a copy" and "Cancel". It sits
 /// between the conversation and the input box, `width` points wide and centred as they are (the
 /// whole width while the tile's width is not known yet).
-pub fn elsewhere(ui: &Ui, key: SessionKey, kit: &Kit, width: Option<f32>) -> Option<El> {
+pub fn elsewhere(ui: &Ui, key: SessionKey, look: &Look, width: Option<f32>) -> Option<El> {
     if !asks_about(ui, key) {
         return None;
     }
@@ -93,7 +94,7 @@ pub fn elsewhere(ui: &Ui, key: SessionKey, kit: &Kit, width: Option<f32>) -> Opt
             "mr-elsewhere-here",
             ButtonVariant::Contrast,
             PromptChoice::ContinueHere,
-            kit,
+            look,
         ),
         choice(
             key,
@@ -101,7 +102,7 @@ pub fn elsewhere(ui: &Ui, key: SessionKey, kit: &Kit, width: Option<f32>) -> Opt
             "mr-elsewhere-copy",
             ButtonVariant::Neutral,
             PromptChoice::ContinueAsCopy,
-            kit,
+            look,
         ),
         choice(
             key,
@@ -109,7 +110,7 @@ pub fn elsewhere(ui: &Ui, key: SessionKey, kit: &Kit, width: Option<f32>) -> Opt
             "mr-elsewhere-cancel",
             ButtonVariant::Ghost,
             PromptChoice::Cancel,
-            kit,
+            look,
         ),
     ];
     let card = col()
@@ -117,9 +118,9 @@ pub fn elsewhere(ui: &Ui, key: SessionKey, kit: &Kit, width: Option<f32>) -> Opt
         .w_full()
         .padding(CARD_PAD)
         .gap(12.0)
-        .radius(kit.radius.lg)
-        .fill(kit.c.bg_base)
-        .border(CARD_BORDER, requests::waiting_border())
+        .radius(look.radius.lg)
+        .fill(look.c.bg_base)
+        .border(CARD_BORDER, requests::waiting_border(look))
         .child(
             col()
                 .w_full()
@@ -127,16 +128,16 @@ pub fn elsewhere(ui: &Ui, key: SessionKey, kit: &Kit, width: Option<f32>) -> Opt
                 .child(
                     text(ELSEWHERE_TITLE)
                         .key("mr-elsewhere-title")
-                        .font(kit.ty.body_medium)
-                        .color(kit.c.text_base)
+                        .font(look.ty.body_medium)
+                        .color(look.c.text_base)
                         .wrap()
                         .w_full(),
                 )
                 .child(
                     text(ELSEWHERE_BODY)
                         .key("mr-elsewhere-body")
-                        .font(kit.ty.ui)
-                        .color(kit.c.text_muted)
+                        .font(look.ty.ui)
+                        .color(look.c.text_muted)
                         .wrap()
                         .w_full(),
                 ),

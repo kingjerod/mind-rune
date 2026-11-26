@@ -14,6 +14,7 @@ use rune_kit::{
 use rune_theme_opencode::icons::{ARROW_UP, PLUS, STOP};
 
 use crate::glue::{self, Picker, SessionView, Ui};
+use crate::theme::Look;
 use crate::view::{chips, choices, field, tasks, tiles};
 
 /// The fewest and the most lines the text area shows before it scrolls; a short tile allows
@@ -67,14 +68,15 @@ const AROUND_TEXT: f32 = 2.0 * BOX_PAD + 2.0 * field::PAD + BOX_PAD + SEND_SIZE 
 pub const CONVERSATION_MIN: f32 = 48.0;
 
 /// How many lines the text may grow to in a tile `tile_height` high, when the box holds
-/// `extra` points besides the text and the bottom row. Ten when the height is not known.
-pub fn lines_for(tile_height: Option<f32>, extra: f32) -> usize {
+/// `extra` points besides the text and the bottom row, drawn in `kit`. Ten when the height is
+/// not known.
+pub fn lines_for(tile_height: Option<f32>, extra: f32, kit: &Kit) -> usize {
     let Some(height) = tile_height else {
         return LINES.1;
     };
-    let room = height - tiles::HEADER_HEIGHT - CONVERSATION_MIN - AROUND_TEXT - extra;
+    let room = height - tiles::header_height(kit) - CONVERSATION_MIN - AROUND_TEXT - extra;
     // A cast saturates: no room at all is 0 lines, then the least.
-    ((room / field::LINE_HEIGHT).floor() as usize).clamp(LINES.0, LINES.1)
+    ((room / field::line_height(kit)).floor() as usize).clamp(LINES.0, LINES.1)
 }
 
 /// What the input area of a session holds besides the box's text and its bottom row, in
@@ -93,7 +95,7 @@ fn extra_height(
 ) -> f32 {
     let mut extra = choices
         + tasks.map_or(0.0, |list| {
-            tasks::height(list, tasks::is_open(view, tile_height))
+            tasks::height(list, tasks::is_open(view, tile_height), kit)
         });
     if session.is_some_and(|s| s.queued.is_some()) {
         extra += QUEUED_HEIGHT + BOX_PAD;
@@ -123,7 +125,7 @@ const PLACEHOLDER_ENDED: &str = "This session has ended";
 /// used. The text grows only as far as the tile's height allows ([`lines_for`]). The pickers' lists
 /// go into `layer`. The area is `width` points wide and centred, as the conversation's rows are
 /// (the whole width while the tile's width is not known yet).
-pub fn input(ui: &Ui, kit: &Kit, key: SessionKey, layer: &mut Vec<El>, width: Option<f32>) -> El {
+pub fn input(ui: &Ui, look: &Look, key: SessionKey, layer: &mut Vec<El>, width: Option<f32>) -> El {
     let session = ui.app.sessions.get(key).map(|entry| &entry.session);
     let view = glue::view_of(ui, key);
     let phase = session.map(|s| &s.phase);
@@ -133,25 +135,25 @@ pub fn input(ui: &Ui, kit: &Kit, key: SessionKey, layer: &mut Vec<El>, width: Op
         .w_full()
         .padding(BOX_PAD)
         .gap(BOX_PAD)
-        .radius(kit.radius.xl)
-        .fill(kit.c.layer_01)
-        .border(1.0, kit.c.border_weak);
+        .radius(look.radius.xl)
+        .fill(look.c.layer_01)
+        .border(1.0, look.c.border_weak);
     if let Some(queued) = session.and_then(|s| s.queued.as_ref()) {
-        frame = frame.child(queued_strip(key, queued, kit));
+        frame = frame.child(queued_strip(key, queued, look));
     }
     if let Some(session) = session.filter(|s| !s.chips.is_empty()) {
-        frame = frame.child(chips::chips(ui, kit, key, &session.chips));
+        frame = frame.child(chips::chips(ui, look, key, &session.chips));
     }
     let plan_mode = ui.app.capabilities.plan_mode;
-    let effort = effort_picker(key, session, view, kit, layer);
+    let effort = effort_picker(key, session, view, look, layer);
     let room = width.map(|width| model_room(width, effort.is_some()));
     let mut controls = row()
         .key("mr-input-controls")
         .w_full()
         .gap(CONTROLS_GAP)
         .center_y()
-        .child(attach_button(ui, key, kit))
-        .child(model_picker(key, session, view, kit, layer, room));
+        .child(attach_button(ui, key, look))
+        .child(model_picker(key, session, view, look, layer, room));
     if let Some(effort) = effort {
         controls = controls.child(effort);
     }
@@ -163,10 +165,10 @@ pub fn input(ui: &Ui, kit: &Kit, key: SessionKey, layer: &mut Vec<El>, width: Op
         .grow(1.0)
         .min_w(MODE_MIN)
         .center_y()
-        .child(mode_picker(key, session, view, plan_mode, kit, layer));
+        .child(mode_picker(key, session, view, plan_mode, look, layer));
     controls = controls
         .child(mode_slot)
-        .child(send_or_stop(ui, key, view, phase, kit));
+        .child(send_or_stop(ui, key, view, phase, look));
     let tile_height = tiles::tile_height(ui, key);
     let tasks = tasks::listed(ui, key);
     let lines = lines_for(
@@ -175,13 +177,14 @@ pub fn input(ui: &Ui, kit: &Kit, key: SessionKey, layer: &mut Vec<El>, width: Op
             session,
             view,
             tasks,
-            choices::height(ui, key),
+            choices::height(ui, key, look),
             tile_height,
-            kit,
+            look,
         ),
+        look,
     );
     frame = frame
-        .child(text_area(key, view, ended, lines, kit))
+        .child(text_area(key, view, ended, lines, look))
         .child(controls);
     let area = col().key("mr-input-area");
     let area = match width {
@@ -191,15 +194,15 @@ pub fn input(ui: &Ui, kit: &Kit, key: SessionKey, layer: &mut Vec<El>, width: Op
     let area = area
         .px(AREA_PAD_X)
         .pb(AREA_PAD_BOTTOM)
-        .children(tasks::strip(ui, kit, key))
-        .children(choices::boxed(ui, kit, key))
+        .children(tasks::strip(ui, look, key))
+        .children(choices::boxed(ui, look, key))
         .child(frame);
     let area = match &view.folder_gone {
-        Some(folder) => area.child(folder_gone(folder, kit)),
+        Some(folder) => area.child(folder_gone(folder, look)),
         None => area,
     };
     match &view.attach_error {
-        Some(error) => area.child(under_box(error.clone(), "mr-attach-error", kit)),
+        Some(error) => area.child(under_box(error.clone(), "mr-attach-error", look)),
         None => area,
     }
 }
@@ -353,15 +356,15 @@ fn edit_queued(ui: &mut Ui, key: SessionKey) {
 /// the placeholder goes; the draft is kept for a restart. Those words are a text of their own
 /// (`mr-input-ended`) drawn as the kit draws a placeholder, because Rune does not list a field's
 /// placeholder among the window's texts; the field is named by them for assistive technology.
-fn text_area(key: SessionKey, view: &SessionView, ended: bool, lines: usize, kit: &Kit) -> El {
+fn text_area(key: SessionKey, view: &SessionView, ended: bool, lines: usize, look: &Look) -> El {
     let lines = (LINES.0, lines);
     if ended {
         let empty = TextEdit::new("");
-        return field::field(kit, &empty, "", PLACEHOLDER_ENDED, lines, true, |e| e).child(
+        return field::field(look, &empty, "", PLACEHOLDER_ENDED, lines, true, |e| e).child(
             text(PLACEHOLDER_ENDED)
                 .key("mr-input-ended")
-                .font(field::style(kit))
-                .color(kit.c.text_faint)
+                .font(field::style(look))
+                .color(look.c.text_faint)
                 .absolute(field::PAD, field::PAD)
                 .a11y_hidden(),
         );
@@ -388,7 +391,7 @@ fn text_area(key: SessionKey, view: &SessionView, ended: bool, lines: usize, kit
             )
     };
     field::field(
-        kit,
+        look,
         &view.draft,
         PLACEHOLDER,
         "Message",
@@ -2521,24 +2524,38 @@ mod tests {
 
     #[test]
     fn the_lines_a_tile_allows() {
-        assert_eq!(tiles::HEADER_HEIGHT, 36.0);
+        assert_eq!(tiles::header_height(theme::kit(true)), 36.0);
         assert_eq!(
             AROUND_TEXT, 84.0,
             "the box round one line and its bottom row"
         );
-        assert_eq!(field::LINE_HEIGHT, 17.5);
-        assert_eq!(lines_for(None, 0.0), 10);
-        assert_eq!(lines_for(Some(172.0), 0.0), 1);
-        assert_eq!(lines_for(Some(280.0), 0.0), 6);
-        assert_eq!(lines_for(Some(280.0), 40.0), 4);
-        assert_eq!(lines_for(Some(600.0), 0.0), 10);
-        assert_eq!(lines_for(Some(20.0), 0.0), 1, "a height under the header");
-        let one = tiles::HEADER_HEIGHT + CONVERSATION_MIN + AROUND_TEXT + field::LINE_HEIGHT;
-        assert_eq!(lines_for(Some(one - 0.5), 0.0), 1);
-        assert_eq!(lines_for(Some(one + field::LINE_HEIGHT), 0.0), 2);
+        assert_eq!(field::line_height(theme::kit(true)), 17.5);
+        assert_eq!(lines_for(None, 0.0, theme::kit(true)), 10);
+        assert_eq!(lines_for(Some(172.0), 0.0, theme::kit(true)), 1);
+        assert_eq!(lines_for(Some(280.0), 0.0, theme::kit(true)), 6);
+        assert_eq!(lines_for(Some(280.0), 40.0, theme::kit(true)), 4);
+        assert_eq!(lines_for(Some(600.0), 0.0, theme::kit(true)), 10);
+        assert_eq!(
+            lines_for(Some(20.0), 0.0, theme::kit(true)),
+            1,
+            "a height under the header"
+        );
+        let one = tiles::header_height(theme::kit(true))
+            + CONVERSATION_MIN
+            + AROUND_TEXT
+            + field::line_height(theme::kit(true));
+        assert_eq!(lines_for(Some(one - 0.5), 0.0, theme::kit(true)), 1);
+        assert_eq!(
+            lines_for(
+                Some(one + field::line_height(theme::kit(true))),
+                0.0,
+                theme::kit(true)
+            ),
+            2
+        );
         // A folded task list takes 30 points; the text still has a line.
-        assert_eq!(lines_for(Some(280.0), 30.0), 4);
-        assert!(lines_for(Some(280.0), 30.0) >= 1);
+        assert_eq!(lines_for(Some(280.0), 30.0, theme::kit(true)), 4);
+        assert!(lines_for(Some(280.0), 30.0, theme::kit(true)) >= 1);
         let rt = testkit::window("tasks");
         let session = rt.state.focused_session().unwrap();
         assert_eq!(session.tasks.steps().len(), 5);
@@ -2604,11 +2621,16 @@ mod tests {
             .unwrap_or_else(|| panic!("no {inner} in {key:?}'s tile"))
     }
 
+    /// The height of a tile's header in the look the window wears.
+    fn header(rt: &Runtime<Ui>) -> f32 {
+        tiles::header_height(&rt.state.appearance.look(true))
+    }
+
     /// Asserts that `inner` of `key`'s tile lies inside the tile, under its header.
     fn assert_under_header(rt: &Runtime<Ui>, key: SessionKey, inner: &str) {
         let [x, y, w, h] = rect_in(rt, key, inner);
         let [tx, ty, tw, th] = tile_rect(rt, key);
-        let top = ty + tiles::HEADER_HEIGHT;
+        let top = ty + header(rt);
         assert!(
             x >= tx - 0.5 && x + w <= tx + tw + 0.5 && y >= top - 0.5 && y + h <= ty + th + 0.5,
             "{inner} at {:?} is not inside the tile {:?} under its header",
@@ -2646,7 +2668,7 @@ mod tests {
             "over the other tile"
         );
         let [x, y, w, _] = tile_rect(rt, key);
-        let header = [x, y, w, tiles::HEADER_HEIGHT];
+        let header = [x, y, w, header(rt)];
         assert_eq!(drawn_in(rt, key, header), none, "over the header");
     }
 
@@ -2659,12 +2681,12 @@ mod tests {
         assert_under_header(&rt, a, "mr-input-box");
         let text = rect_in(&rt, a, "mr-input");
         assert!(
-            (text[3] - (field::LINE_HEIGHT + 2.0 * field::PAD)).abs() < 0.5,
+            (text[3] - (field::line_height(theme::kit(true)) + 2.0 * field::PAD)).abs() < 0.5,
             "the text shows one line: {text:?}"
         );
         let area = rect_in(&rt, a, "mr-input-area");
         assert!(
-            (area[3] - (AROUND_TEXT + field::LINE_HEIGHT)).abs() < 0.5,
+            (area[3] - (AROUND_TEXT + field::line_height(theme::kit(true)))).abs() < 0.5,
             "the box round one line is as high as the constants say: {area:?}"
         );
         assert_kept_in(&rt, a, b);
@@ -2789,13 +2811,13 @@ mod tests {
             Some(session),
             testkit::shown_view(&rt),
             tasks::listed(&rt.state, key),
-            choices::height(&rt.state, key),
+            choices::height(&rt.state, key, theme::kit(true)),
             tiles::tile_height(&rt.state, key),
             theme::kit(true),
         );
         let area = rect_in(&rt, key, "mr-input-area");
         assert!(
-            (area[3] - (AROUND_TEXT + field::LINE_HEIGHT + extra)).abs() < 0.5,
+            (area[3] - (AROUND_TEXT + field::line_height(theme::kit(true)) + extra)).abs() < 0.5,
             "{area:?} holds one line and {extra} points besides"
         );
     }
@@ -2839,7 +2861,7 @@ mod tests {
             session,
             glue::view_of(&rt.state, a),
             tasks::listed(&rt.state, a),
-            choices::height(&rt.state, a),
+            choices::height(&rt.state, a, theme::kit(true)),
             tile_height,
             theme::kit(true),
         );
@@ -2847,7 +2869,7 @@ mod tests {
             tasks::listed(&rt.state, a).is_none(),
             "no list while the box shows"
         );
-        assert!(extra >= choices::HEIGHT + super::CHIPS_HEIGHT);
+        assert!(extra >= choices::box_height(theme::kit(true)) + super::CHIPS_HEIGHT);
         assert_eq!(list_keys_in(&rt, a), Vec::<String>::new(), "no list drawn");
         // The question between the header and the input box. With a chip and a line under the
         // box as well, the box's own top edge is 1.5 points short of the room.
@@ -2875,6 +2897,82 @@ mod tests {
         assert!(rt.state.app.choices(a).is_none());
         assert!(list_keys_in(&rt, a).contains(&"mr-tasks-head".to_string()));
         assert_under_header(&rt, a, "mr-tasks-head");
+    }
+
+    #[test]
+    fn a_tile_of_the_least_height_with_a_choice_box_holds_it_at_every_size() {
+        // What the conversation keeps at 12, 13, 14, 15 and 16 points: what is left of 280 under
+        // the header and over the box round one line and the choice box. Under its least of 48
+        // from 15 points; the box and its line are whole at every size.
+        let kept = [62.5, 56.5, 50.5, 44.5, 40.0];
+        for (size, kept) in (12..=16).zip(kept) {
+            let size = size as f32;
+            let mut rt = testkit::window("tasks-folded");
+            let (a, b) = match testkit::columns(&rt).as_slice() {
+                [column] => (column[0], column[1]),
+                columns => panic!("one column of two: {columns:?}"),
+            };
+            rt.update(|ui, _tx| ui.appearance.settings.text_size = size);
+            let choice = |label: &str| mr_agent::Choice {
+                label: label.into(),
+                message: format!("{label}, please."),
+            };
+            let offer =
+                mr_agent::Choices::new("Go on?", vec![choice("Yes"), choice("No")]).unwrap();
+            testkit::emit_to(&mut rt, a, SessionEvent::ChoicesOffered(offer));
+            let finished = SessionEvent::TurnFinished(TurnSummary {
+                cost_usd: 0.0,
+                context_used: None,
+                duration_ms: 1,
+                interrupted: false,
+            });
+            testkit::emit_to(&mut rt, a, finished);
+            // The upper tile 280 points high.
+            rt.set_viewport((1200.0, 616.0), 1.0);
+            type_lines(&mut rt, 30);
+            settle(&mut rt);
+            let look = &rt.state.appearance.look(true);
+            assert_eq!(look.ty.ui.size, size);
+            assert_eq!(tiles::tile_height(&rt.state, a), Some(280.0), "at {size}");
+            assert!(rt.state.app.choices(a).is_some(), "the box shows");
+            assert_eq!(
+                list_keys_in(&rt, a),
+                Vec::<String>::new(),
+                "no list beside it"
+            );
+            // The question under the header, the box over the input box.
+            assert_under_header(&rt, a, "mr-choices-question");
+            let boxed = format!("mr-choices-{}", a.0);
+            assert_under_header(&rt, a, &boxed);
+            let [_, top, _, high] = rect_in(&rt, a, &boxed);
+            let input = rect_in(&rt, a, "mr-input-box");
+            assert!(
+                top + high <= input[1] + 0.5,
+                "the box over the input box at {size}"
+            );
+            // One line of the field, whole, inside the tile.
+            let line = field::line_height(look);
+            let text = rect_in(&rt, a, "mr-input");
+            assert!(
+                (text[3] - (line + 2.0 * field::PAD)).abs() < 0.5,
+                "one line at {size}: {text:?}"
+            );
+            assert_under_header(&rt, a, "mr-input");
+            assert_under_header(&rt, a, "mr-send");
+            assert_kept_in(&rt, a, b);
+            // The conversation keeps what the kit's numbers leave it.
+            let counted = AROUND_TEXT + line + choices::box_height(look);
+            let area = rect_in(&rt, a, "mr-input-area");
+            assert!((area[3] - counted).abs() < 0.5, "{area:?} at {size}");
+            let tile = tile_rect(&rt, a);
+            let left = area[1] - (tile[1] + header(&rt));
+            assert!(left > 0.0, "the conversation keeps some room at {size}");
+            assert!(
+                (left - (280.0 - header(&rt) - counted)).abs() < 0.5,
+                "at {size}"
+            );
+            assert!((left - kept).abs() < 0.5, "{left} kept at {size}");
+        }
     }
 
     #[test]
@@ -2938,7 +3036,8 @@ mod tests {
         settle(&mut rt);
         let text = rect(&rt, "mr-input");
         assert!(
-            (text[3] - (10.0 * field::LINE_HEIGHT + 2.0 * field::PAD)).abs() < 0.5,
+            (text[3] - (10.0 * field::line_height(theme::kit(true)) + 2.0 * field::PAD)).abs()
+                < 0.5,
             "the text shows ten lines: {text:?}"
         );
     }

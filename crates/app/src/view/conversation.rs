@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::path::Path;
+use std::sync::Arc;
 
 use mr_core::{Item, ItemBody, SessionKey};
 use rune::{El, GrowthSpec, ScrollSpec, col, memo, row, text};
@@ -10,10 +11,13 @@ use rune_kit::{Button, ButtonVariant, Kit};
 use rune_theme_opencode::icons::ARROW_DOWN_TO_LINE;
 
 use crate::glue::{self, Ui};
+use crate::theme::{self, Look};
 use crate::view::{items, resting};
 
-/// The height a row is taken to have until it is first laid out.
-const ESTIMATED_ROW_HEIGHT: f32 = 64.0;
+/// The height a row drawn in `kit` is taken to have until it is first laid out.
+fn estimated_row_height(kit: &Kit) -> f32 {
+    theme::grown(kit, 64.0)
+}
 
 /// The space above the first row, inside the list; each row has its own space below it.
 const LIST_PAD_TOP: f32 = 16.0;
@@ -41,7 +45,7 @@ pub fn conversation_key(key: SessionKey) -> String {
 /// it draws from changes, so the cost of a frame does not grow with the conversation. The width
 /// reaches the rows through the list's own width alone, so a new width lays the built rows out
 /// again without building them again.
-pub fn conversation(ui: &Ui, kit: &'static Kit, key: SessionKey, width: Option<f32>) -> El {
+pub fn conversation(ui: &Ui, look: &Arc<Look>, key: SessionKey, width: Option<f32>) -> El {
     let session = ui.app.sessions.get(key).map(|entry| &entry.session);
     let view = glue::view_of(ui, key);
     let count = items_of(ui, key).len();
@@ -58,9 +62,12 @@ pub fn conversation(ui: &Ui, kit: &'static Kit, key: SessionKey, width: Option<f
         .growth(GrowthSpec::default())
         .virtual_rows(
             count,
-            ESTIMATED_ROW_HEIGHT,
+            estimated_row_height(look),
             move |ui: &Ui, i| Cow::Owned(items::row_key(items_of(ui, key)[i].id)),
-            move |ui: &Ui, i| build_row(ui, key, &items_of(ui, key)[i], kit),
+            {
+                let look = Arc::clone(look);
+                move |ui: &Ui, i| build_row(ui, key, &items_of(ui, key)[i], &look)
+            },
         )
         // Keys come from item ids, which only grow, so they change with the row count (which
         // Rune always checks), with another session drawn here, or when its items are
@@ -87,12 +94,12 @@ pub fn conversation(ui: &Ui, kit: &'static Kit, key: SessionKey, width: Option<f
         .child(list);
     if count == 0 {
         if let Some(session) = session {
-            let over =
-                resting::history(session, kit).unwrap_or_else(|| empty_hint(&session.folder, kit));
+            let over = resting::history(session, look)
+                .unwrap_or_else(|| empty_hint(&session.folder, look));
             frame = frame.child(over);
         }
     } else if !view.following {
-        frame = frame.child(jump_to_latest(key, kit));
+        frame = frame.child(jump_to_latest(key, look));
     }
     frame
 }
@@ -100,7 +107,7 @@ pub fn conversation(ui: &Ui, kit: &'static Kit, key: SessionKey, width: Option<f
 /// A streaming reply grows in place, marked as the stack's streaming row; any other row is
 /// kept by `memo` until what it draws from changes. The memo is named by the session and its
 /// generation as well as the item, since every session numbers its items from 0.
-fn build_row(ui: &Ui, key: SessionKey, item: &Item, kit: &'static Kit) -> El {
+fn build_row(ui: &Ui, key: SessionKey, item: &Item, look: &Arc<Look>) -> El {
     if matches!(
         item.body,
         ItemBody::Reply {
@@ -108,7 +115,7 @@ fn build_row(ui: &Ui, key: SessionKey, item: &Item, kit: &'static Kit) -> El {
             ..
         }
     ) {
-        return items::row(ui, key, item, kit).streaming(true);
+        return items::row(ui, key, item, look).streaming(true);
     }
     let generation = ui
         .app
@@ -117,10 +124,10 @@ fn build_row(ui: &Ui, key: SessionKey, item: &Item, kit: &'static Kit) -> El {
         .map_or(0, |entry| entry.session.generation);
     let id = items::memo_id(key, generation, item.id);
     // The row's own key is the list's (`items::row_key`), which Rune gives every row it builds.
-    memo(id.clone(), items::version(ui, key, item), move || {
+    memo(id.clone(), items::version(ui, key, item, look), move || {
         #[cfg(test)]
         ROW_BUILDS.with(|builds| *builds.borrow_mut().entry(key).or_default() += 1);
-        items::row(ui, key, item, kit).key(id)
+        items::row(ui, key, item, look).key(id)
     })
 }
 

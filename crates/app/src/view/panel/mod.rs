@@ -90,7 +90,7 @@ const SHORTCUT: &str = if cfg!(target_os = "macos") {
 /// included: the window runs the view again whenever its poll takes a message in. A press
 /// anywhere in it leaves the keyboard and the tile focus where they are. Its content scrolls as
 /// one column when it is higher than the window.
-pub fn panel(ui: &Ui, kit: &'static Kit) -> El {
+pub fn panel(ui: &Ui, kit: &Kit) -> El {
     let c = &kit.c;
     let content = match ui.app.focused_entry() {
         Some(entry) => {

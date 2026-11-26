@@ -485,7 +485,6 @@ mod tests {
     use mr_agent::{SessionCommand, SessionEvent, SessionId, StoredSession};
     use mr_core::{FromBackend, GroupId, SessionKey, Spot};
     use rune::{Key, KeyEvent, Mods, Runtime};
-    use rune_kit::shell::ROW_HEIGHT;
 
     use super::super::{conversation, sidebar, tiles};
     use crate::glue::{self, DragFrom, DropTarget, MenuTarget, Renaming, Ui};
@@ -1146,7 +1145,9 @@ mod tests {
         // Rune still holds the pointer outside it and runs no press, so none is left to swallow.
         let (mut rt, a, b, c) = three(SIZE);
         let home = testkit::find(&rt, &row_key(c)).unwrap();
-        let below = (home.0, home.1 + 2.0 * ROW_HEIGHT);
+        let row = sidebar::row_height(theme::kit(true));
+        assert_eq!(row, 28.0, "the kit's sidebar row");
+        let below = (home.0, home.1 + 2.0 * row);
         testkit::hold_row(&mut rt, c, to);
         testkit::move_held(&mut rt, below);
         assert_eq!(over(&rt), None);

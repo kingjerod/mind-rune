@@ -1,13 +1,18 @@
 //! The root view: the sign-in screens until Claude Code is signed in, then the shell, with a
 //! row of tiles that each hold one session's conversation area.
 
+use std::sync::Arc;
+
 use mr_core::{Screen, SessionKey};
-use rune::{ClipboardContent, Cx, El, KeyEvent, Tx, col, el};
-use rune_kit::Kit;
+use rune::{
+    ClipboardContent, Cx, El, HelpLook, Key, KeyEvent, PhysicalKeyCode, TextStyle, Tx, col, el,
+};
 
+use crate::appearance::Appearance;
 use crate::glue::{self, Ui};
-use crate::theme;
+use crate::theme::{self, Look};
 
+pub(crate) mod appearance;
 mod chips;
 mod choices;
 mod conversation;
@@ -31,12 +36,28 @@ mod width;
 
 pub(crate) use chips::chip_key;
 pub(crate) use conversation::conversation_key;
+pub(crate) use input::is_escape;
 pub(crate) use items::row_key;
+pub(crate) use quit::is_quit_key;
 #[cfg(test)]
 pub(crate) use tiles::{ROW, tile_key};
 
+/// The width of the keyboard focus ring a theme colours, and how far outside its element it is
+/// drawn: the kit's own buttons' ring.
+const FOCUS_RING: (f32, f32) = (2.0, 2.5);
+
+/// The type of Rune's own tooltips, for 13-point text (`HelpLook::system`).
+pub(crate) const HELP_FONT: TextStyle = TextStyle::new(12.0, 400.0).lh(16.0);
+
 pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
-    let kit = theme::kit(cx.system_dark());
+    debug_assert!(
+        !ui.appearance.is_stand_in(),
+        "the view reads the appearance data"
+    );
+    let look = &ui.appearance.look(cx.system_dark());
+    // For the tray's dot, which is told between frames.
+    ui.system_dark.set(cx.system_dark());
+    wear(look, cx);
     let mut layer: Vec<El> = Vec::new();
     let base = match ui.app.screen {
         Screen::Main => {
@@ -45,24 +66,37 @@ pub fn view(ui: &Ui, cx: &mut Cx<Ui>) -> El {
             // focused one: `on_key` below (Escape stops the focused session's turn) and, in
             // `folder`, `pick` (where the picker starts), `start` (whether a new session was
             // shown, to focus its box) and `floating_error` (whether a session is on screen).
-            let main = tiles::row(ui, cx, kit, &mut layer);
-            let shell = shell::shell(ui, kit, main);
-            sidebar::menu(ui, cx, kit, &mut layer);
-            folder::menu(ui, cx, kit, &mut layer);
-            folder::floating_error(ui, cx, kit, &mut layer);
+            let main = tiles::row(ui, cx, look, &mut layer);
+            let shell = shell::shell(ui, look, main);
+            sidebar::menu(ui, cx, look, &mut layer);
+            folder::menu(ui, cx, look, &mut layer);
+            folder::floating_error(ui, cx, look, &mut layer);
             sidebar::rename_watch(ui, &mut layer);
             tiles::focus_watch(ui, &mut layer);
-            drag::overlay(ui, kit, &mut layer);
+            drag::overlay(ui, look, &mut layer);
             shell
         }
-        Screen::Checking | Screen::SignedOut | Screen::NotInstalled => signin::screen(ui, kit),
+        Screen::Checking | Screen::SignedOut | Screen::NotInstalled => signin::screen(ui, look),
     };
-    quit::question(ui, kit, &mut layer);
-    deleted::question(ui, kit, &mut layer);
-    viewer::layer(ui, cx, kit, &mut layer);
+    quit::question(ui, look, &mut layer);
+    deleted::question(ui, look, &mut layer);
+    viewer::layer(ui, cx, look, &mut layer);
     // The app's own root, under the kit's: what a screenshot's tree is checked for.
     let base = el().key("mr-root").child(base.w_full().h_full());
     rune_kit::root(base, layer).on_paste_content(paste)
+}
+
+/// What a window's view sets from `look` on every run: the keyboard focus ring the theme
+/// colours, which a run that sets none leaves as the toolkit's own, and Rune's tooltips, whose
+/// text grows with the window's; at 13 points the toolkit's own tooltip is left as it is.
+pub(crate) fn wear<S: 'static>(look: &Look, cx: &mut Cx<S>) {
+    if let Some(focus) = look.focus {
+        cx.focus_ring(FOCUS_RING.0, FOCUS_RING.1, focus);
+    }
+    if theme::scale(look) != 1.0 {
+        let font = theme::scaled_font(HELP_FONT, look.ty.ui.size);
+        cx.help_look(HelpLook::system(look.dark).font(font));
+    }
 }
 
 /// A paste no text field took, heard when none has the keyboard: on the main screen files, else
@@ -96,9 +130,9 @@ fn paste(ui: &mut Ui, content: &ClipboardContent, tx: &mut Tx) {
 ///   is cut off at the bottom, which is the box, from its lines under it upwards. In a tile
 ///   narrower than about 420 points the card's buttons wrap, and in a short one they can be cut
 ///   too.
-fn pane(ui: &Ui, cx: &mut Cx<Ui>, kit: &'static Kit, key: SessionKey, layer: &mut Vec<El>) -> El {
+fn pane(ui: &Ui, cx: &mut Cx<Ui>, look: &Arc<Look>, key: SessionKey, layer: &mut Vec<El>) -> El {
     let width = width::current(ui, cx, key);
-    let card = resting::elsewhere(ui, key, kit, width);
+    let card = resting::elsewhere(ui, key, look, width);
     let content = col().w_full().grow(1.0).min_h(0.0).clip_soft(0.0);
     let content = if card.is_some() {
         content
@@ -106,36 +140,59 @@ fn pane(ui: &Ui, cx: &mut Cx<Ui>, kit: &'static Kit, key: SessionKey, layer: &mu
         content.justify_end()
     };
     let content = content
-        .child(conversation::conversation(ui, kit, key, width))
+        .child(conversation::conversation(ui, look, key, width))
         .children(card)
-        .child(input::input(ui, kit, key, layer, width));
-    width::column(ui, cx, kit, key, content)
+        .child(input::input(ui, look, key, layer, width));
+    width::column(ui, cx, look, key, content)
 }
 
 /// `AppSpec::on_key`, for keys no focused text field took: Ctrl+Q quits, or asks first
 /// ([`glue::ask_quit`]), on every screen and also while the question shows, where it changes
 /// nothing, and while a question about deleting shows or a picture is open large, which it puts
-/// away; while any of these shows no other key is taken here ([`overlay_open`]). Else the kit's
-/// sidebar shortcut shows and hides the sidebar; on the main screen, Ctrl+Alt+B shows and hides the
-/// right panel once per press, Ctrl+N asks for a new session's folder, and Ctrl+Shift+N for one to
-/// the side, F6 and Shift+F6 move to the next and the previous tile, and Ctrl+W closes the focused
-/// one, once per press, the last three unless a picker's list or a menu is open (a text field
-/// leaves all of them alone); Ctrl+Shift+PageUp and Ctrl+Shift+PageDown move the focused tile one
-/// place along the row, and Ctrl+Alt+PageUp and Ctrl+Alt+PageDown up or down in a column, also
-/// held, on the same terms, and are taken on the main screen even when nothing moves; and Escape
-/// shuts the folder menu when it is open, or else stops the focused tile's running turn (a focused
-/// text area catches its own Escape, which never gets here). With neither, Escape is left alone. An
-/// open picker or menu, and the field a name is edited in, take Escape before this. Ctrl+N and
-/// Ctrl+Shift+N keep a name being edited first; F6 keeps it as the field loses the keyboard, and
-/// Ctrl+W drops it with the tile whose header it was edited in. While a sidebar row or a tile's
-/// header is dragged, the drag takes them first ([`drag_key`]).
+/// away; Ctrl+Shift+0 puts the side shown back in its built-in theme, or with the Appearance
+/// screen open the theme chosen there ([`Appearance::back_to_built_in`]), which the Appearance
+/// window then draws, once per press, on every screen and also while one of these shows, so a
+/// theme that cannot be read never stands in the way; while any of them shows no other key is
+/// taken here ([`overlay_open`]). Else on
+/// the main screen Ctrl+comma opens the Appearance window, or brings it to the front, once per
+/// press ([`appearance::open`]). Else the kit's sidebar shortcut shows and hides the
+/// sidebar; on the main screen, Ctrl+Alt+B shows and hides the right panel once per press, Ctrl+N
+/// asks for a new session's folder, and Ctrl+Shift+N for one to the side, F6 and Shift+F6 move to
+/// the next and the previous tile, and Ctrl+W closes the focused one, once per press, the last
+/// three unless a picker's list or a menu is open (a text field leaves all of them alone);
+/// Ctrl+Shift+PageUp and Ctrl+Shift+PageDown move the focused tile one place along the row, and
+/// Ctrl+Alt+PageUp and Ctrl+Alt+PageDown up or down in a column, also held, on the same terms, and
+/// are taken on the main screen even when nothing moves; and Escape shuts the folder menu when it
+/// is open, or else stops the focused tile's running turn (a focused text area catches its own
+/// Escape, which never gets here). With neither, Escape is left alone. An open picker or menu, and
+/// the field a name is edited in, take Escape before this. Ctrl+N and Ctrl+Shift+N keep a name
+/// being edited first; F6 keeps it as the field loses the keyboard, and Ctrl+W drops it with the
+/// tile whose header it was edited in. While a sidebar row or a tile's header is dragged, the drag
+/// takes them first ([`drag_key`]).
 pub fn on_key(ui: &mut Ui, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if quit::is_quit_key(ev) {
         glue::ask_quit(ui, tx);
         return true;
     }
+    if is_built_in_key(ev, tx.physical_key()) {
+        if !tx.key_repeat() {
+            tx.instant();
+            Appearance::back_to_built_in(ui, ui.system_dark.get());
+            ui.redraw_appearance_window();
+        }
+        return true;
+    }
     if overlay_open(ui) {
         return false;
+    }
+    if appearance::is_open_key(ev) {
+        if ui.app.screen != Screen::Main {
+            return false;
+        }
+        if !tx.key_repeat() {
+            appearance::open(ui, tx);
+        }
+        return true;
     }
     if shell::is_sidebar_toggle(ev) {
         ui.sidebar.toggle();
@@ -210,6 +267,16 @@ pub fn on_key(ui: &mut Ui, ev: &KeyEvent, tx: &mut Tx) -> bool {
             .is_some_and(|key| input::stop_turn(ui, key))
 }
 
+/// Ctrl+Shift+0 (Cmd+Shift+0 on macOS), the way back to the built-in theme. With Shift held
+/// the key types another character on many layouts (`)` on a US one), so the key's place is
+/// matched as well as the `0`: `physical` is the key the event came from, when it is known.
+pub(crate) fn is_built_in_key(ev: &KeyEvent, physical: Option<PhysicalKeyCode>) -> bool {
+    let m = ev.mods;
+    let zero = ev.is_command('0')
+        || (matches!(ev.key, Key::Command(_)) && physical == Some(PhysicalKeyCode::Digit0));
+    zero && m.shift && !m.alt && !(cfg!(target_os = "macos") && m.ctrl)
+}
+
 /// A key while a sidebar row or a tile's header is dragged (ruling R8): Escape ends the drag
 /// and does nothing else, also when Rune cannot cancel it itself because the pressed row has
 /// left the list; the window's other keys (Ctrl+N, Ctrl+Shift+N, F6, Shift+F6, Ctrl+W and the
@@ -229,12 +296,14 @@ fn drag_key(ui: &mut Ui, ev: &KeyEvent) -> bool {
 
 /// Something lies over the whole window that holds every key but Ctrl+Q: the question whether
 /// to quit, a question about deleting, or a picture open large. Escape and Return go on to it.
+/// What the Appearance window shows, its question about deleting a theme with it, is in a
+/// window of its own and holds none of this window's keys.
 fn overlay_open(ui: &Ui) -> bool {
     ui.quit_ask || ui.delete_ask.is_some() || ui.viewing.is_some()
 }
 
-/// A picker's list or a menu is open. It holds the keyboard until it shuts: Ctrl+Shift+N, F6 and
-/// Ctrl+W wait.
+/// A picker's list or a menu of this window is open. It holds the keyboard until it shuts:
+/// Ctrl+Shift+N, F6 and Ctrl+W wait.
 fn list_open(ui: &Ui) -> bool {
     ui.side_menu.is_some()
         || ui.folder_menu.is_some()
@@ -243,14 +312,17 @@ fn list_open(ui: &Ui) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use mr_agent::{
         Question, QuestionOption, RequestId, SessionEvent, ToolCallId, ToolDetail, ToolOutcome,
         UserRequest, UserRequestKind,
     };
     use mr_core::{ItemId, Place, SessionKey};
-    use rune::{Key, Runtime};
+    use rune::{Key, KeyEvent, Mods, PhysicalKeyCode, Runtime};
 
-    use super::conversation;
+    use super::{conversation, is_built_in_key};
+    use crate::appearance::{Choice, Host};
     use crate::glue::{self, Picker, Ui};
     use crate::testkit;
 
@@ -545,6 +617,31 @@ mod tests {
     }
 
     #[test]
+    fn ctrl_shift_0_is_known_also_where_shift_makes_the_key_type_another_character() {
+        let zero = Some(PhysicalKeyCode::Digit0);
+        let at = |key: Key, mods: Mods| KeyEvent { key, mods };
+        let ctrl_shift = testkit::ctrl_shift();
+        assert!(is_built_in_key(&at(Key::Command('0'), ctrl_shift), None));
+        // A US layout types `)` with Shift held.
+        assert!(is_built_in_key(&at(Key::Command(')'), ctrl_shift), zero));
+        assert!(!is_built_in_key(&at(Key::Command(')'), ctrl_shift), None));
+        assert!(!is_built_in_key(
+            &at(Key::Command('0'), testkit::ctrl()),
+            zero
+        ));
+        let shift = Mods {
+            shift: true,
+            ..Mods::default()
+        };
+        assert!(!is_built_in_key(&at(Key::Text(")".into()), shift), zero));
+        let alt = Mods {
+            alt: true,
+            ..ctrl_shift
+        };
+        assert!(!is_built_in_key(&at(Key::Command('0'), alt), zero));
+    }
+
+    #[test]
     fn ctrl_shift_n_asks_for_a_session_to_the_side() {
         let dir = tempfile::tempdir().unwrap();
         let notes = dir.path().join("notes");
@@ -583,5 +680,143 @@ mod tests {
             !glue::view_of(&rt.state, old).draft.focused,
             "not the old one's"
         );
+    }
+
+    /// Gives the window text of `size` points and lets it settle.
+    fn text_size<S: Host + 'static>(rt: &mut Runtime<S>, size: f32) {
+        rt.update(|state, _tx| state.parts().0.settings.text_size = size);
+        rt.settle_all();
+        testkit::step(rt);
+    }
+
+    /// The height of the kit's Regular button whatever its text (`push_metrics` in
+    /// `crates/rune-kit/src/actions.rs` in the Rune checkout).
+    const KIT_BUTTON: f32 = 24.0;
+
+    /// Each text inside an element whose key starts with one of `parts` that does not lie within
+    /// the element it is in; panics when a part has no text in sight, so that what is checked is
+    /// there. The label of a kit's button may stand out of it above and below by what the kit's
+    /// fixed height costs, half of what the line of the window's text is taller than
+    /// [`KIT_BUTTON`] (a quarter point at 16), and by no more.
+    fn texts_outside<S: Host + 'static>(rt: &Runtime<S>, parts: &[&str]) -> Vec<String> {
+        let line = rt.state.appearance().look(true).ty.ui.line_px();
+        let button_slack = ((line - KIT_BUTTON) / 2.0).max(0.0);
+        let elements = rt.elements();
+        let under = |path: &str, part: &str| path.split('/').any(|key| key.starts_with(part));
+        let mut found = vec![false; parts.len()];
+        let mut outside = Vec::new();
+        for e in elements.iter().filter(|e| !e.exiting && e.text.is_some()) {
+            let Some(i) = parts.iter().position(|part| under(&e.path, part)) else {
+                continue;
+            };
+            found[i] = true;
+            let parent = &elements[e.parent.expect("a text lies in something")];
+            let label = e.key.as_deref() == Some("label") && parent.role == "button";
+            let slack = if label { button_slack } else { 0.0 } + 0.01;
+            let ([x, y, w, h], [px, py, pw, ph]) = (e.rect, parent.rect);
+            let within = x >= px - 0.01
+                && y >= py - slack
+                && x + w <= px + pw + 0.01
+                && y + h <= py + ph + slack;
+            if !within {
+                outside.push(format!("{} {:?} in {:?}", e.path, e.rect, parent.rect));
+            }
+        }
+        for (part, found) in parts.iter().zip(found) {
+            assert!(found, "no text of {part}");
+        }
+        outside
+    }
+
+    #[test]
+    fn no_text_is_taller_than_its_row_at_any_size() {
+        use mr_core::theme::{Base, Resolved};
+
+        use crate::theme;
+        use crate::view::field;
+        let none = Vec::<String>::new();
+        let scenes: [(&str, &[&str]); 3] = [
+            // The task list open, the tool lines and the line of a thought, and the sidebar.
+            (
+                "tasks",
+                &[
+                    "mr-tasks-",
+                    "mr-toggle-",
+                    "mr-line-",
+                    "mr-row-",
+                    "mr-group-",
+                ],
+            ),
+            ("choices", &["mr-choices-"]),
+            // Coloured tile bars and sidebar rows.
+            ("colours", &["mr-tile-header", "mr-row-"]),
+        ];
+        // The Appearance window, on a theme of the user's so that its first line shows.
+        let screen = [
+            "mr-appearance-head",
+            "mr-appearance-themes-heading",
+            "mr-theme-row-",
+            "mr-appearance-text-heading",
+            "mr-font-",
+            "mr-text-size",
+            "mr-colors-heading",
+            "mr-colors-group-",
+            "mr-color-",
+        ];
+        for size in 12..=16 {
+            let size = size as f32;
+            let look = theme::look(Base::Dark, &Resolved::default(), size);
+            for (scene, parts) in scenes {
+                let wide = if scene == "colours" {
+                    (1800.0, 900.0)
+                } else {
+                    (1200.0, 800.0)
+                };
+                let mut rt = testkit::window_sized(scene, wide);
+                text_size(&mut rt, size);
+                assert!(Arc::ptr_eq(&rt.state.appearance.look(true), &look), "worn");
+                assert_eq!(texts_outside(&rt, parts), none, "{scene} at {size}");
+            }
+            let mut rt = testkit::appearance_window("appearance-theme");
+            text_size(&mut rt, size);
+            let harbour = Choice::User("harbour".into());
+            assert_eq!(
+                rt.state.appearance.screen.as_ref().unwrap().selected,
+                harbour
+            );
+            assert_eq!(rt.state.appearance.look(true).ty.ui.size, size, "worn");
+            assert_eq!(texts_outside(&rt, &screen), none, "the screen at {size}");
+            // A settled request's line.
+            let mut rt = testkit::window("permission");
+            text_size(&mut rt, size);
+            testkit::click(&mut rt, "mr-allow-r1");
+            rt.settle_all();
+            testkit::step(&mut rt);
+            assert_eq!(texts_outside(&rt, &["mr-request-r1"]), none, "at {size}");
+            // The field's lines, three of them typed.
+            let key = testkit::focused(&rt).unwrap();
+            testkit::click(&mut rt, &testkit::tile(key, "mr-input"));
+            for (n, words) in ["one", "two", "three"].into_iter().enumerate() {
+                if n > 0 {
+                    let shift = Mods {
+                        shift: true,
+                        ..Mods::default()
+                    };
+                    testkit::press_with(&mut rt, Key::Enter, shift);
+                }
+                testkit::type_text(&mut rt, words);
+            }
+            rt.settle_all();
+            testkit::step(&mut rt);
+            let line = field::line_height(&look);
+            assert!(line >= look.ty.ui.size, "{line} at {size}");
+            let text = testkit::rect(&rt, &testkit::tile(key, "mr-input")).unwrap();
+            assert!(
+                (text[3] - (3.0 * line + 2.0 * field::PAD)).abs() < 0.5,
+                "{text:?} at {size}"
+            );
+            // A tile of the least height with a choice box is held at every size by
+            // `input`'s `a_tile_of_the_least_height_with_a_choice_box_holds_it_at_every_size`.
+        }
     }
 }

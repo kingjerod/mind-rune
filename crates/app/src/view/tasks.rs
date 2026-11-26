@@ -11,10 +11,13 @@ use rune::{Color, Cursor, El, Spring, col, el, icon, row, text};
 use rune_kit::Kit;
 
 use crate::glue::{self, SessionView, Ui};
+use crate::theme;
 use crate::view::{choices, items, requests, tiles};
 
-/// The height of one line of the list.
-pub const ROW: f32 = 22.0;
+/// The height of one line of the list drawn in `kit`.
+pub fn row_height(kit: &Kit) -> f32 {
+    theme::grown(kit, 22.0)
+}
 
 /// How many steps an open list draws at once; a line says how many more there are.
 pub const ROWS_MAX: usize = 6;
@@ -82,7 +85,7 @@ pub fn strip(ui: &Ui, kit: &Kit, key: SessionKey) -> Option<El> {
         row()
             .key("mr-tasks-more")
             .w_full()
-            .h(ROW)
+            .h(row_height(kit))
             .pl(MARK + MARK_GAP)
             .center_y()
             .child(
@@ -103,7 +106,7 @@ pub fn listed(ui: &Ui, key: SessionKey) -> Option<&TaskList> {
     let entry = ui.app.sessions.get(key)?;
     let list = &entry.session.tasks;
     let height = tiles::tile_height(ui, key)?;
-    let crowded = height < FOLD_BELOW && choices::height(ui, key) > 0.0;
+    let crowded = height < FOLD_BELOW && choices::offered(ui, key).is_some();
     // A deleted session is in no tile, so its tile's height already rules it out, and a delete
     // that lets its conversation go takes the list too: no test can tell this check apart. It
     // says outright what the plan asks.
@@ -111,19 +114,20 @@ pub fn listed(ui: &Ui, key: SessionKey) -> Option<&TaskList> {
     drawn.then_some(list)
 }
 
-/// The height [`strip`] draws `list` at, open or folded, with the space under it: 0 for an
-/// empty list.
-pub fn height(list: &TaskList, open: bool) -> f32 {
+/// The height [`strip`] draws `list` at in `kit`, open or folded, with the space under it: 0
+/// for an empty list.
+pub fn height(list: &TaskList, open: bool, kit: &Kit) -> f32 {
     let len = list.steps().len();
     if len == 0 {
         return 0.0;
     }
+    let row = row_height(kit);
     if !open {
-        return ROW + GAP_BELOW;
+        return row + GAP_BELOW;
     }
     let drawn = window(len, list.current(), ROWS_MAX).len();
     let more = usize::from(drawn < len);
-    ROW * (1 + drawn + more) as f32 + GAP_BELOW
+    row * (1 + drawn + more) as f32 + GAP_BELOW
 }
 
 /// Whether the list of a session shown as `view` is drawn open in a tile `tile_height` high:
@@ -172,7 +176,7 @@ fn head(key: SessionKey, open: bool, label: String, kit: &Kit) -> El {
         .label(label)
         .expanded(open)
         .w_full()
-        .h(ROW)
+        .h(row_height(kit))
         .gap(MARK_GAP)
         .center_y()
         .radius(kit.radius.md)
@@ -196,7 +200,7 @@ fn step_line(i: usize, step: &TaskStep, spinning: bool, kit: &Kit) -> El {
         .role("listitem")
         .label(format!("{words}, {}", status_words(step.status)))
         .w_full()
-        .h(ROW)
+        .h(row_height(kit))
         .gap(MARK_GAP)
         .center_y()
         .child(mark.key(mark_key(i)).a11y_hidden())
@@ -348,11 +352,11 @@ mod tests {
                 .map(|n| task(&n.to_string(), "Step", None, TaskStatus::Pending))
                 .collect(),
         );
-        assert_eq!(height(&TaskList::default(), true), 0.0);
-        assert_eq!(height(&five, false), 30.0);
-        assert_eq!(height(&five, true), 6.0 * 22.0 + 8.0);
+        assert_eq!(height(&TaskList::default(), true, theme::kit(true)), 0.0);
+        assert_eq!(height(&five, false, theme::kit(true)), 30.0);
+        assert_eq!(height(&five, true, theme::kit(true)), 6.0 * 22.0 + 8.0);
         assert_eq!(
-            height(&ten, true),
+            height(&ten, true, theme::kit(true)),
             8.0 * 22.0 + 8.0,
             "the head, six steps and the line for the rest"
         );
@@ -471,7 +475,11 @@ mod tests {
         );
         assert!((list[0] - boxed[0]).abs() < 0.5 && (list[2] - boxed[2]).abs() < 0.5);
         let tasks = &rt.state.focused_session().unwrap().tasks;
-        assert_eq!(list[3], height(tasks, true), "as high as counted");
+        assert_eq!(
+            list[3],
+            height(tasks, true, theme::kit(true)),
+            "as high as counted"
+        );
         let mark = testkit::element(&rt, &in_focused(&rt, "mr-task-mark-2")).unwrap();
         assert_eq!(mark.role, "progressbar", "the spinner");
         for name in ["TaskCreate", "TaskUpdate", "ToolSearch"] {
@@ -512,7 +520,11 @@ mod tests {
         assert_eq!(testkit::shown_view(&rt).tasks_open, None);
         assert!(shows(&rt, "3 of 5: Updating the stylesheet"));
         let list = rect_of(&rt, &format!("mr-tasks-{}", key.0));
-        assert_eq!(list[3], ROW + GAP_BELOW, "as high as counted");
+        assert_eq!(
+            list[3],
+            row_height(theme::kit(true)) + GAP_BELOW,
+            "as high as counted"
+        );
         for words in ["Measure the current banner", "Write the change note"] {
             assert!(!shows(&rt, words), "{words:?} is folded away");
         }
@@ -658,12 +670,16 @@ mod tests {
         assert_eq!((tasks.steps().len(), tasks.current()), (100, Some(49)));
         assert_eq!(step_lines(&rt), 6);
         assert!(shows(&rt, "94 more"));
-        assert_eq!(rect_of(&rt, "mr-task-49")[3], ROW);
+        assert_eq!(rect_of(&rt, "mr-task-49")[3], row_height(theme::kit(true)));
         let words = rt
             .elements()
             .into_iter()
             .find(|e| !e.exiting && e.text.as_deref() == Some(long.as_str()))
             .expect("the long step's words");
-        assert!(words.rect[3] <= ROW, "one line: {:?}", words.rect);
+        assert!(
+            words.rect[3] <= row_height(theme::kit(true)),
+            "one line: {:?}",
+            words.rect
+        );
     }
 }

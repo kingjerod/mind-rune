@@ -101,7 +101,7 @@ pub fn question(ui: &Ui, kit: &Kit, layer: &mut Vec<El>) {
     let (title, said, button) = words(ui, ask);
     let said = text(said)
         .key("mr-delete-words")
-        .font(kit.ty.ui.lh(20.0))
+        .font(kit.ty.ui)
         .color(kit.c.text_muted)
         .wrap()
         .w_full()

@@ -14,9 +14,11 @@ use rune_kit::{Button, ButtonVariant, Kit};
 use crate::glue::{self, Ui};
 use crate::view::{input, requests, tasks, tiles};
 
-/// The height counted for the box: its padding, one line of question, one row of buttons, the
-/// gap below. Its border takes no room.
-pub const HEIGHT: f32 = 2.0 * PAD + QUESTION_LINE + GAP + BUTTON_HEIGHT + GAP_BELOW;
+/// The height counted for the box drawn in `kit`: its padding, one line of question, one row
+/// of buttons, the gap below. Its border takes no room.
+pub fn box_height(kit: &Kit) -> f32 {
+    2.0 * PAD + question_line(kit) + GAP + BUTTON_HEIGHT + GAP_BELOW
+}
 
 /// The space inside the box.
 const PAD: f32 = 12.0;
@@ -26,7 +28,7 @@ const PAD: f32 = 12.0;
 const QUESTION_LINES: usize = 3;
 
 /// How many lines of the question are drawn in a tile `tile_height` high: one in a tile shorter
-/// than [`tasks::FOLD_BELOW`], the line [`HEIGHT`] counts, else up to [`QUESTION_LINES`]. A
+/// than [`tasks::FOLD_BELOW`], the line [`box_height`] counts, else up to [`QUESTION_LINES`]. A
 /// question cut short ends in an ellipsis and is whole in its help.
 fn question_lines(tile_height: Option<f32>) -> usize {
     match tile_height {
@@ -38,9 +40,11 @@ fn question_lines(tile_height: Option<f32>) -> usize {
 /// The space between the question and the buttons.
 const GAP: f32 = 10.0;
 
-/// The height of one line of the question: a line of the kit's `ui` type, as `Kit::neutral`
-/// sets it in either theme. The test `the_height_counts_what_is_drawn` measures it.
-const QUESTION_LINE: f32 = 20.0;
+/// The height of one line of the question: a line of the kit's `ui` type. The test
+/// `the_height_counts_what_is_drawn` measures it.
+fn question_line(kit: &Kit) -> f32 {
+    kit.ty.ui.line_px()
+}
 
 /// The height of a button. Copied from the kit, which does not export it: the height of a
 /// `Button` of `ControlSize::Regular`, in `push_metrics` (`crates/rune-kit/src/actions.rs` in
@@ -94,10 +98,10 @@ pub fn boxed(ui: &Ui, kit: &Kit, key: SessionKey) -> Option<El> {
     Some(col().w_full().pb(GAP_BELOW).child(boxed))
 }
 
-/// The height [`boxed`] is counted at: [`HEIGHT`] while a box shows, else 0.
-pub fn height(ui: &Ui, key: SessionKey) -> f32 {
+/// The height [`boxed`] is counted at in `kit`: [`box_height`] while a box shows, else 0.
+pub fn height(ui: &Ui, key: SessionKey, kit: &Kit) -> f32 {
     if offered(ui, key).is_some() {
-        HEIGHT
+        box_height(kit)
     } else {
         0.0
     }
@@ -107,7 +111,7 @@ pub fn height(ui: &Ui, key: SessionKey) -> f32 {
 /// ([`App::choices`](mr_core::App::choices): not deleted, no turn running, no question waiting),
 /// in a tile whose height is known. Before the tile row is first laid out its tiles' heights
 /// are not, and the task list over the box is not drawn then either ([`tasks::listed`]).
-fn offered(ui: &Ui, key: SessionKey) -> Option<&Choices> {
+pub(super) fn offered(ui: &Ui, key: SessionKey) -> Option<&Choices> {
     tiles::tile_height(ui, key)?;
     ui.app.choices(key)
 }
@@ -264,7 +268,7 @@ mod tests {
         assert!((boxed[0] - input[0]).abs() < 0.5 && (boxed[2] - input[2]).abs() < 0.5);
         assert!(boxed[1] >= frame[1] + frame[3] - 0.5, "under {frame:?}");
         assert!(
-            (boxed[3] + GAP_BELOW - HEIGHT).abs() < 0.5,
+            (boxed[3] + GAP_BELOW - box_height(theme::kit(true))).abs() < 0.5,
             "as high as counted"
         );
         let question = rect_of(&rt, "mr-choices-question");
@@ -346,12 +350,19 @@ mod tests {
         settle(&mut rt);
         assert_eq!(box_parts(&rt), Vec::<String>::new());
         let key = testkit::focused(&rt).unwrap();
-        assert_eq!(height(&rt.state, key), 0.0, "nothing counted");
+        assert_eq!(
+            height(&rt.state, key, theme::kit(true)),
+            0.0,
+            "nothing counted"
+        );
         testkit::emit(&mut rt, turn_finished(false));
         settle(&mut rt);
         assert!(shows(&rt, "Go on?"));
         assert!(shows(&rt, "Yes") && shows(&rt, "No"));
-        assert_eq!(height(&rt.state, key), HEIGHT);
+        assert_eq!(
+            height(&rt.state, key, theme::kit(true)),
+            box_height(theme::kit(true))
+        );
     }
 
     /// Whether the first button is greyed, as a screen reader hears it.
@@ -438,10 +449,14 @@ mod tests {
 
     #[test]
     fn the_height_counts_what_is_drawn() {
-        assert_eq!(HEIGHT, 86.0);
         for dark in [true, false] {
-            assert_eq!(theme::kit(dark).ty.ui.line_px(), QUESTION_LINE);
+            assert_eq!(box_height(theme::kit(dark)), 86.0);
+            assert_eq!(question_line(theme::kit(dark)), 20.0);
         }
+        // The question's one line is drawn as high as it is counted.
+        let mut rt = testkit::window("choices");
+        settle(&mut rt);
+        assert_eq!(rect_of(&rt, "mr-choices-question")[3], 20.0);
     }
 
     #[test]
@@ -500,14 +515,17 @@ mod tests {
         scene(&mut ui);
         let key = ui.app.focused().unwrap();
         assert!(ui.app.choices(key).is_some());
-        assert_eq!(height(&ui, key), 0.0, "nothing counted");
+        assert_eq!(height(&ui, key, theme::kit(true)), 0.0, "nothing counted");
         assert!(boxed(&ui, theme::kit(true), key).is_none(), "nothing drawn");
         let mut rt = testkit::runtime(ui, (1200.0, 800.0));
         rt.frame(0.016);
         assert_eq!(box_parts(&rt), Vec::<String>::new());
         testkit::step(&mut rt);
         assert!(!box_parts(&rt).is_empty());
-        assert_eq!(height(&rt.state, key), HEIGHT);
+        assert_eq!(
+            height(&rt.state, key, theme::kit(true)),
+            box_height(theme::kit(true))
+        );
     }
 
     #[test]
@@ -520,7 +538,7 @@ mod tests {
         testkit::step(&mut rt);
         assert!(rt.state.app.sessions.get(key).unwrap().deleted.is_some());
         assert!(boxed(&rt.state, theme::kit(true), key).is_none());
-        assert_eq!(height(&rt.state, key), 0.0);
+        assert_eq!(height(&rt.state, key, theme::kit(true)), 0.0);
         assert_eq!(box_parts(&rt), Vec::<String>::new());
     }
 
@@ -548,7 +566,7 @@ mod tests {
         let boxed = rect_of(&rt, &box_key(&rt));
         let shown = rect_of(&rt, "mr-choices-question");
         assert!(
-            shown[3] <= 3.0 * QUESTION_LINE + 0.5,
+            shown[3] <= 3.0 * question_line(theme::kit(true)) + 0.5,
             "at most three lines: {shown:?}"
         );
         assert!(

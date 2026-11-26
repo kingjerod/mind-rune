@@ -2,6 +2,7 @@
 //! carried out here and the backend's messages are taken in here, so the
 //! views only read `Ui` and call the `App`'s intents.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -22,8 +23,11 @@ use rune::{Image, ImageCache, PointerPress, TextEdit, Tx};
 use rune_kit::ImageZoom;
 use rune_kit::shell::PaneState;
 
+use crate::appearance::{Appearance, Host, WRITE_AFTER};
+use crate::appearance_window::{AppearanceWindow, Link};
 use crate::demo;
 use crate::notify::Note;
+use crate::theme::{self, Dots};
 use crate::view;
 
 /// The settings key the conversation's width is kept under.
@@ -357,18 +361,65 @@ pub struct Ui {
     pub viewing: Option<Viewing>,
     /// How far the open picture is zoomed and panned: the kit's viewer keeps it here.
     pub zoom: ImageZoom,
-    /// Tells the tray how the sessions stand; there only where a tray was started.
-    pub tray: Option<Sender<Standing>>,
-    /// The standing the tray was last told ([`poll`]).
-    tray_said: Standing,
+    /// Tells the tray how the sessions stand, with the colours of its dot; there only where a
+    /// tray was started.
+    pub tray: Option<Sender<(Standing, Dots)>>,
+    /// The standing and the dot's colours the tray was last told ([`poll`]).
+    tray_said: (Standing, Dots),
     /// Tells the desktop's notifications what to show and take back; there only where a
     /// notifier was started.
     pub notifier: Option<Sender<Note>>,
+    /// The appearance settings, the user's themes and the Appearance screen: the data during
+    /// this window's turn, a stand-in between turns, when the Appearance window shares it
+    /// (`appearance::shared`).
+    pub appearance: Appearance,
+    /// The Appearance window, which shows the screen: none in the demo's tests of this window
+    /// alone and in a headless run of it.
+    pub appearance_window: Link<AppearanceWindow>,
+    /// Whether the system was dark when the window last drew (`view::view`): what [`poll`],
+    /// which has no `Cx`, tells the tray's dot by. Dark until the window first draws.
+    pub system_dark: Cell<bool>,
+    /// Which of the app's two windows has the keyboard, as each last told: the app is active
+    /// while either has it ([`focus_changed`], [`appearance_focus_changed`]).
+    pub keyboard: Keyboard,
+}
+
+/// Which of the app's windows has the keyboard: this window, as its own focus changes said, and
+/// the Appearance window, as it told this one, false while it is shut.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keyboard {
+    pub main: bool,
+    pub appearance: bool,
+}
+
+impl Host for Ui {
+    fn parts(&mut self) -> (&mut Appearance, &mut Prefs) {
+        (&mut self.appearance, &mut self.prefs)
+    }
+
+    fn appearance(&self) -> &Appearance {
+        &self.appearance
+    }
 }
 
 impl Ui {
-    pub fn new(agent: Arc<dyn Agent>, fake: Option<FakeAgent>, launch: Launch, prefs: Prefs) -> Ui {
-        let (ui, warning) = Ui::open(agent, fake, launch, prefs);
+    /// The Appearance window should draw again, when the screen is open in it: what this window
+    /// changed of the data it shows (a way back, a second launch's `--default-theme`, a write's
+    /// line) is in its next frame ([`Link::wake`]).
+    pub fn redraw_appearance_window(&self) {
+        if self.appearance.screen.is_some() {
+            self.appearance_window.wake();
+        }
+    }
+
+    pub fn new(
+        agent: Arc<dyn Agent>,
+        fake: Option<FakeAgent>,
+        launch: Launch,
+        prefs: Prefs,
+        default_theme: bool,
+    ) -> Ui {
+        let (ui, warning) = Ui::open(agent, fake, launch, prefs, default_theme);
         if let Some(warning) = warning {
             eprintln!("{warning}");
         }
@@ -378,12 +429,15 @@ impl Ui {
     /// As [`Ui::new`], which says the line this returns, when there is one, on stderr. What was
     /// kept from the last run is read from `prefs` here, in place of `launch.saved`: the
     /// sidebar's width and whether it is collapsed are applied to the sidebar, the right panel's
-    /// width and whether it shows to the panel, the rest goes to the app.
+    /// width and whether it shows to the panel, the rest goes to the app. The appearance is read
+    /// from `prefs` and the themes folder beside them; with `default_theme` (`--default-theme`)
+    /// the window wears the built-in themes.
     pub(crate) fn open(
         agent: Arc<dyn Agent>,
         fake: Option<FakeAgent>,
         mut launch: Launch,
         mut prefs: Prefs,
+        default_theme: bool,
     ) -> (Ui, Option<String>) {
         let (saved, warning) = read_state(&mut prefs);
         let mut sidebar = PaneState::new(260.0).range(200.0, 420.0);
@@ -406,6 +460,7 @@ impl Ui {
             .unwrap_or(Width::Points(DEFAULT_WIDTH));
         let unix_clock: fn() -> i64 = system_unix;
         let (app, effects) = App::new(agent.capabilities(), width, launch, unix_clock());
+        let appearance = Appearance::open(&prefs, default_theme);
         let mut ui = Ui {
             app,
             agent,
@@ -451,8 +506,15 @@ impl Ui {
             viewing: None,
             zoom: ImageZoom::new(),
             tray: None,
-            tray_said: Standing::default(),
+            tray_said: (Standing::default(), theme::kit(true).dots()),
             notifier: None,
+            appearance,
+            appearance_window: Link::none(),
+            system_dark: Cell::new(true),
+            keyboard: Keyboard {
+                main: true,
+                appearance: false,
+            },
         };
         run(&mut ui, effects);
         (ui, warning)
@@ -808,6 +870,10 @@ pub fn setup(ui: &mut Ui, waker: Waker) {
 /// Tiles that come or go with what was taken in (a row restored, a session gone) do so at once,
 /// as when the user opens or closes one.
 pub fn poll(ui: &mut Ui, now: f64, tx: &mut Tx) -> bool {
+    debug_assert!(
+        !ui.appearance.is_stand_in(),
+        "poll reads the appearance data"
+    );
     // A press that did not follow the release that set it never comes now. Nothing shows it.
     ui.swallow_row_press = false;
     let tiled = ui.was_tiled.clone();
@@ -832,7 +898,24 @@ pub fn poll(ui: &mut Ui, now: f64, tx: &mut Tx) -> bool {
         now
     };
     changed |= take_in(ui, stamp);
+    // The Appearance screen is the main screen's: leaving that, as when the agent turns out
+    // not to be installed, closes its window, so nothing of it lives on.
+    if ui.app.screen != Screen::Main {
+        changed |= close_appearance_window(ui, tx);
+    }
     changed |= folder_error_times_out(ui, now, tx);
+    // A write that fails says so, and one that succeeds takes its line away: at once, in the
+    // Appearance window, which shows the line.
+    let problem = ui.appearance.problem.clone();
+    Appearance::write_due(ui, now);
+    if ui.appearance.problem != problem {
+        tx.instant();
+        ui.redraw_appearance_window();
+        changed = true;
+    }
+    if ui.appearance.waits() {
+        tx.wake_after(Duration::from_secs_f64(WRITE_AFTER));
+    }
     tell_tray(ui);
     changed |= handles_made(ui);
     changed |= full_made(ui);
@@ -877,17 +960,19 @@ fn tell_notifier(ui: &Ui, note: Note) {
     }
 }
 
-/// Tells the tray how the sessions stand when that changed since it was last told. Nothing
-/// is said, or remembered as said, while there is no tray to tell; a tray that is gone hears
-/// nothing.
+/// Tells the tray how the sessions stand, with the colours of its dot, when either changed
+/// since it was last told. The dot's are those of the look the window wears, with the system
+/// as the window last saw it. Nothing is said, or remembered as said, while there is no tray to
+/// tell; a tray that is gone hears nothing.
 fn tell_tray(ui: &mut Ui) {
     let Some(tray) = &ui.tray else {
         return;
     };
-    let standing = ui.app.standing();
-    if standing != ui.tray_said {
-        let _ = tray.send(standing);
-        ui.tray_said = standing;
+    let dots = ui.appearance.look(ui.system_dark.get()).dots();
+    let said = (ui.app.standing(), dots);
+    if said != ui.tray_said {
+        let _ = tray.send(said);
+        ui.tray_said = said;
     }
 }
 
@@ -922,6 +1007,12 @@ pub fn run(ui: &mut Ui, effects: Vec<Effect>) {
                 continue;
             }
             Effect::SaveState(mut saved) => {
+                // Between turns the settings file rests in the shared slot (`appearance::shared`):
+                // what is written to the stand-in would be lost.
+                debug_assert!(
+                    !ui.appearance.is_stand_in(),
+                    "the state is saved outside a turn"
+                );
                 saved.sidebar_width = Some(ui.sidebar.width());
                 saved.sidebar_collapsed = !ui.sidebar.is_open();
                 saved.panel_width = Some(ui.panel.width());
@@ -1212,32 +1303,55 @@ fn shut_disabled_picker(view: &mut SessionView, session: &Session) {
 const CLOSE_WAIT: Duration = Duration::from_millis(2500);
 
 /// `App::on_close` where the app keeps running without its window: the window goes, the app
-/// and its sessions stay. The state is saved, what lies over the window is put away, and the
+/// and its sessions stay. The Appearance window closes first ([`close_appearance_window`]), then
+/// the state and the themes that wait are saved, what lies over the window is put away, and the
 /// core is told that no window shows. Nothing while the app quits: [`quitting`] has ended it.
-pub fn closing(ui: &mut Ui, _tx: &mut Tx) {
+pub fn closing(ui: &mut Ui, tx: &mut Tx) {
     if rune::quitting() {
         return;
     }
+    close_appearance_window(ui, tx);
     let effects = ui.app.save_now();
     run(ui, effects);
+    Appearance::write_all(ui);
     put_away(ui);
     let effects = ui.app.set_window(false);
     run(ui, effects);
 }
 
+/// Closes the Appearance window as its own close does, when the screen is open: the screen
+/// shuts ([`view::appearance::shut`]: what is typed is kept as leaving its field keeps it, what
+/// waits is written, this window wears the themes in use again), the window is asked to hide,
+/// and it is woken to draw the screen shut. Its `on_close` does not run for the hide, and would
+/// find nothing to close. True when the screen was open.
+fn close_appearance_window(ui: &mut Ui, tx: &mut Tx) -> bool {
+    if !view::appearance::shut(ui, tx) {
+        return false;
+    }
+    // A window hidden with the keyboard may hear no focus change: it holds the keyboard no more.
+    appearance_focus_changed(ui, false);
+    ui.appearance_window.hide();
+    // Not `redraw_appearance_window`, which wakes it only while the screen is open.
+    ui.appearance_window.wake();
+    true
+}
+
 /// `App::on_quit`, and `App::on_close` where closing the window ends the app: takes every
-/// notification back, then ends every session, waiting up to [`CLOSE_WAIT`] for them, so no
-/// program that runs one is left going without the app. Only the first call does anything.
+/// notification back, shuts the Appearance screen as closing its window does (what is typed
+/// there is kept as leaving its field keeps it), then ends every session, waiting up to
+/// [`CLOSE_WAIT`] for them, so no program that runs one is left going without the app. Only
+/// the first call does anything.
 ///
 /// The notifications go first, so that the notifier's thread has the time of that wait to
 /// reach the desktop: a notification left behind by an app that is gone can only be dismissed,
 /// and its press does nothing.
-pub fn quitting(ui: &mut Ui, _tx: &mut Tx) {
+pub fn quitting(ui: &mut Ui, tx: &mut Tx) {
     if ui.quitting {
         return;
     }
     ui.quitting = true;
     tell_notifier(ui, Note::CloseAll);
+    view::appearance::shut(ui, tx);
     if let Some(warning) = close_warning(ui, CLOSE_WAIT) {
         eprintln!("{warning}");
     }
@@ -1341,8 +1455,17 @@ pub fn quit_now(ui: &mut Ui, tx: &mut Tx) {
 
 /// The app was launched again: with a folder that exists, a new session opens there, in the
 /// focused tile, as a folder chosen in the folder dialog does. Only on the main screen, and
-/// not while the app quits: nothing would end its program.
-pub fn launched_again(ui: &mut Ui, tx: &mut Tx, folder: Option<PathBuf>) {
+/// not while the app quits: nothing would end its program. With `default_theme`
+/// (`--default-theme`), on every screen, the window wears the built-in themes from now on, as
+/// if this copy had been started so, and an open Appearance screen is brought back to a
+/// built-in theme as the shortcut's way back brings it: the way back reaches a window already
+/// open in a theme that cannot be read, in the next frame.
+pub fn launched_again(ui: &mut Ui, tx: &mut Tx, folder: Option<PathBuf>, default_theme: bool) {
+    if default_theme {
+        tx.instant();
+        Appearance::wear_built_in_now(ui);
+        ui.redraw_appearance_window();
+    }
     let Some(folder) = folder else {
         return;
     };
@@ -1358,14 +1481,33 @@ pub fn shown(ui: &mut Ui, shown: bool, _tx: &mut Tx) {
     run(ui, effects);
 }
 
-/// `App::on_focus`: the window got the keyboard or lost it to another app.
+/// `App::on_focus`: the window got the keyboard or lost it, to another app or to the
+/// Appearance window. The app is active while either of its windows has it ([`set_active`]).
 pub fn focus_changed(ui: &mut Ui, focused: bool, _tx: &mut Tx) {
-    let effects = ui.app.set_active(focused);
+    ui.keyboard.main = focused;
+    set_active(ui);
+}
+
+/// The Appearance window got the keyboard or lost it, or was shut, as it tells this window in
+/// this window's turn (`appearance_window::focus_changed`).
+pub fn appearance_focus_changed(ui: &mut Ui, focused: bool) {
+    ui.keyboard.appearance = focused;
+    set_active(ui);
+}
+
+/// The core hears that the app is active while either window has the keyboard: the user is
+/// looking at it, and a turn that ends in the focused tile is seen there and notifies nothing.
+fn set_active(ui: &mut Ui) {
+    let effects = ui
+        .app
+        .set_active(ui.keyboard.main || ui.keyboard.appearance);
     run(ui, effects);
 }
 
 /// Shuts what lies over the window: menus, pickers, a rename, a row's or a header's drag, the
-/// question whether to quit or about deleting. A draft and its chips stay.
+/// question whether to quit or about deleting, also a theme. It is this window's own tidying: a
+/// draft and its chips stay, and so does all of the Appearance screen, which has a window of its
+/// own, its question about deleting a theme and its "When light" and "When dark" lists with it.
 ///
 /// A divider, a line or a width being dragged is left alone here. As the window goes, Rune
 /// cancels the pointer's drag: the handler hears its release as cancelled and puts back what it
@@ -1427,10 +1569,10 @@ pub(crate) fn close_warning(ui: &mut Ui, limit: Duration) -> Option<String> {
     ))
 }
 
-/// Writes the state kept between runs, then sends `Close` for every session whose program has
-/// not ended and waits up to `limit` in all for them to end: also for one that was sent its
-/// `Close` before, as a program being stopped for idleness. True when no session is left
-/// running. The demo's fake is only told to close: its time does not pass unless it is pumped,
+/// Writes the state kept between runs and the themes that wait, then sends `Close` for every
+/// session whose program has not ended and waits up to `limit` in all for them to end: also for
+/// one that was sent its `Close` before, as a program being stopped for idleness. True when no
+/// session is left running. The demo's fake is only told to close: its time does not pass unless it is pumped,
 /// so nothing would come.
 ///
 /// This wait is the one exception to the rule that the window's thread never blocks. It is
@@ -1439,8 +1581,10 @@ pub(crate) fn close_warning(ui: &mut Ui, limit: Duration) -> Option<String> {
 /// that dies with the app.
 pub(crate) fn close_session(ui: &mut Ui, limit: Duration) -> bool {
     let effects = ui.app.close((ui.unix_clock)());
-    // The state is written here, before the wait, so it is kept even if the wait is cut short.
+    // The state is written here, before the wait, so it is kept even if the wait is cut short,
+    // and so are the themes changed a moment ago.
     run(ui, effects);
+    Appearance::write_all(ui);
     if ui.app.all_ended() {
         return true;
     }
@@ -1609,12 +1753,16 @@ fn thumb(ui: &mut Ui, message: &FromBackend) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::appearance::{Choice, SETTINGS_KEY};
     use crate::{demo, testkit};
     use mr_agent::{
         Account, AgentError, Capabilities, EventSink, FakeAgent, FakeStep, HistoryItem,
         PermissionMode, SessionCommand, SessionEvent, SessionHandle, SessionId, SessionInfo,
         StartSpec, StoredHistory, StoredSession, ToolCallId, ToolDetail, ToolOutcome, TurnSummary,
     };
+    use mr_core::theme::color::Rgba;
+    use mr_core::theme::keys::Key as ThemeKey;
+    use mr_core::theme::{Mode, Settings, Theme};
     use mr_core::{Alert, HistoryState, ItemBody, Phase, Screen, ThinkingTime, Thumb, Width};
     use rune::prefs::Prefs;
     use rune::{Key, Mods, Runtime};
@@ -1706,6 +1854,31 @@ mod tests {
         assert_eq!(testkit::sent(&rt).last(), Some(&SessionCommand::Close));
     }
 
+    #[test]
+    fn a_changed_theme_is_written_by_the_poll_and_as_the_app_quits() {
+        let dir = tempfile::tempdir().unwrap();
+        testkit::put(dir.path(), "harbour.json", r#"{"name": "Harbour"}"#);
+        let file = dir.path().join("mindrune/themes/harbour.json");
+        let held = || {
+            let theme = Theme::parse(&std::fs::read(&file).unwrap(), "harbour").unwrap();
+            theme.get(ThemeKey::WindowBackground)
+        };
+        let ui = demo::ui_with(None, testkit::prefs_in(dir.path()));
+        let mut rt: Runtime<Ui> = testkit::runtime(ui, (1200.0, 800.0));
+        testkit::step(&mut rt);
+        let red = Rgba::parse("#ff0000");
+        Appearance::set_color(&mut rt.state, "harbour", ThemeKey::WindowBackground, red);
+        rt.frame(0.1);
+        assert_eq!(held(), None, "not at once");
+        for _ in 0..5 {
+            rt.frame(0.1);
+        }
+        assert_eq!(held(), red, "written by the poll");
+        Appearance::set_color(&mut rt.state, "harbour", ThemeKey::WindowBackground, None);
+        close_session(&mut rt.state, CLOSE_WAIT);
+        assert_eq!(held(), None, "written as the app quits");
+    }
+
     /// An agent whose sessions start at once and end `exit_after` a `Close`, or never.
     struct SlowExit {
         exit_after: Option<Duration>,
@@ -1789,7 +1962,7 @@ mod tests {
             folder: Some("/home/alex/project".into()),
             ..Launch::default()
         };
-        let mut ui = Ui::new(agent, None, launch, Prefs::memory());
+        let mut ui = Ui::new(agent, None, launch, Prefs::memory(), false);
         setup(&mut ui, Arc::new(|| {}));
         let deadline = Instant::now() + Duration::from_secs(5);
         while !ui.focused_session().is_some_and(|s| s.phase == Phase::Idle) {
@@ -1882,7 +2055,13 @@ mod tests {
     /// A window state over the fake, not started, with `prefs`; and what it would say.
     fn opened(prefs: Prefs) -> (Ui, Option<String>) {
         let fake = FakeAgent::new();
-        Ui::open(Arc::new(fake.clone()), Some(fake), Launch::default(), prefs)
+        Ui::open(
+            Arc::new(fake.clone()),
+            Some(fake),
+            Launch::default(),
+            prefs,
+            false,
+        )
     }
 
     #[test]
@@ -1965,7 +2144,13 @@ mod tests {
             home: home.path().into(),
             ..Launch::default()
         };
-        let (mut ui, _) = Ui::open(Arc::new(fake.clone()), Some(fake), launch, Prefs::memory());
+        let (mut ui, _) = Ui::open(
+            Arc::new(fake.clone()),
+            Some(fake),
+            launch,
+            Prefs::memory(),
+            false,
+        );
         let gone = there.path().join("removed-worktree");
         run(
             &mut ui,
@@ -2291,6 +2476,18 @@ mod tests {
     }
 
     #[test]
+    #[cfg(debug_assertions)]
+    #[should_panic(expected = "the state is saved outside a turn")]
+    fn saving_the_state_outside_a_turn_is_loud() {
+        // Between turns the settings file rests in the shared slot, and the state holds a
+        // stand-in: what is written to it is lost.
+        let mut ui = demo::ui();
+        crate::appearance::shared::leave(&mut ui);
+        let effects = ui.app.save_now();
+        run(&mut ui, effects);
+    }
+
+    #[test]
     fn losing_the_keyboard_is_told_to_the_core() {
         let mut rt = testkit::window("empty");
         let key = testkit::focused(&rt).unwrap();
@@ -2434,7 +2631,8 @@ mod tests {
             finished: 1,
             ..Standing::default()
         };
-        assert_eq!(told.try_iter().collect::<Vec<_>>(), vec![finished]);
+        let dots = crate::theme::kit(true).dots();
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), vec![(finished, dots)]);
         let effects = ui.app.submit(key, "Tidy the notes");
         run(ui, effects);
         poll(ui, 0.0, &mut Tx::default());
@@ -2443,7 +2641,78 @@ mod tests {
             working: 1,
             ..Standing::default()
         };
-        assert_eq!(told.try_iter().collect::<Vec<_>>(), vec![working]);
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), vec![(working, dots)]);
+    }
+
+    #[test]
+    fn the_tray_is_told_the_dots_of_the_theme_in_use_on_the_side_last_drawn() {
+        let dir = tempfile::tempdir().unwrap();
+        let theirs = r##"{"name": "Paper", "base": "light",
+            "colors": {"status.readyBackground": "#0000ff"}}"##;
+        testkit::put(dir.path(), "paper.json", theirs);
+        let ui = demo::ui_with(None, testkit::prefs_in(dir.path()));
+        let mut rt = testkit::runtime(ui, (1200.0, 800.0));
+        testkit::step(&mut rt);
+        Appearance::use_theme(&mut rt.state, &Choice::User("paper".into()));
+        let (tray, told) = std::sync::mpsc::channel();
+        rt.state.tray = Some(tray);
+        let built_in = crate::theme::kit(true).dots();
+        // The window is dark: the built-in dark theme's dots, which the tray has already.
+        poll(&mut rt.state, 0.0, &mut Tx::default());
+        assert_eq!(told.try_iter().count(), 0);
+        // The window turns light, where the theme is in use: its dots, once the window drew.
+        rt.set_system_dark(false);
+        testkit::step(&mut rt);
+        poll(&mut rt.state, 0.0, &mut Tx::default());
+        let said: Vec<Dots> = told.try_iter().map(|(_, dots)| dots).collect();
+        assert_eq!(
+            said,
+            [Dots {
+                ready: [0, 0, 255],
+                ..built_in
+            }]
+        );
+    }
+
+    #[test]
+    fn the_state_and_the_appearance_are_kept_side_by_side() {
+        let dir = tempfile::tempdir().unwrap();
+        testkit::put(
+            dir.path(),
+            "harbour.json",
+            r#"{"name": "Harbour", "base": "dark"}"#,
+        );
+        let kept = |dir: &Path| {
+            let prefs = testkit::prefs_in(dir);
+            let saved: Option<Saved> = prefs.get(STATE_KEY);
+            let settings = prefs
+                .get::<serde_json::Value>(SETTINGS_KEY)
+                .map(|value| Settings::from_value(&value));
+            (saved.map(|saved| saved.recent_folders), settings)
+        };
+        let harbour = Settings {
+            dark: Some("harbour".into()),
+            ..Settings::default()
+        };
+        let dark = Settings {
+            mode: Mode::Dark,
+            ..harbour.clone()
+        };
+        // The appearance first, then the state.
+        let mut ui = demo::ui_with(None, testkit::prefs_in(dir.path()));
+        Appearance::use_theme(&mut ui, &Choice::User("harbour".into()));
+        ui.app.recent_folders = vec!["/home/alex/a".into()];
+        let effects = ui.app.save_now();
+        run(&mut ui, effects);
+        let folders = Some(vec![PathBuf::from("/home/alex/a")]);
+        assert_eq!(kept(dir.path()), (folders.clone(), Some(harbour)));
+        // The state first, then the appearance.
+        ui.app.recent_folders = vec!["/home/alex/b".into()];
+        let effects = ui.app.save_now();
+        run(&mut ui, effects);
+        Appearance::set_mode(&mut ui, Mode::Dark);
+        let folders = Some(vec![PathBuf::from("/home/alex/b")]);
+        assert_eq!(kept(dir.path()), (folders, Some(dark)));
     }
 
     #[test]
@@ -2534,7 +2803,13 @@ mod tests {
             folder: Some("/p".into()),
             ..Launch::default()
         };
-        let mut ui = Ui::new(Arc::new(fake.clone()), Some(fake), launch, Prefs::at(&path));
+        let mut ui = Ui::new(
+            Arc::new(fake.clone()),
+            Some(fake),
+            launch,
+            Prefs::at(&path),
+            false,
+        );
         assert_eq!(ui.app.width, Width::Points(720.0));
         let effects = ui.app.set_width(Width::Unlimited);
         run(&mut ui, effects);
@@ -2877,7 +3152,7 @@ mod tests {
         let mut rt = testkit::window("conversation");
         let before = testkit::focused(&rt);
         let folder = dir.path().to_path_buf();
-        rt.update(|ui, tx| launched_again(ui, tx, Some(folder)));
+        rt.update(|ui, tx| launched_again(ui, tx, Some(folder), false));
         testkit::step(&mut rt);
         assert_ne!(testkit::focused(&rt), before);
         let shown = rt.state.focused_session().unwrap();
@@ -2891,9 +3166,57 @@ mod tests {
 
         let sessions = rt.state.app.sessions.len();
         let focused = testkit::focused(&rt);
-        rt.update(|ui, tx| launched_again(ui, tx, None));
+        rt.update(|ui, tx| launched_again(ui, tx, None, false));
         assert_eq!(rt.state.app.sessions.len(), sessions, "without a folder");
         assert_eq!(testkit::focused(&rt), focused);
+    }
+
+    #[test]
+    fn a_second_launch_with_default_theme_puts_the_built_in_themes_on_the_running_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let unreadable = r##"{"name": "Unreadable", "base": "dark",
+            "colors": {"foreground": "#202020", "window.background": "#202020",
+                "tile.background": "#202020"}}"##;
+        let pale = r##"{"name": "Pale", "base": "light",
+            "colors": {"foreground": "#fafafa", "window.background": "#fafafa",
+                "tile.background": "#fafafa"}}"##;
+        testkit::put(dir.path(), "unreadable.json", unreadable);
+        testkit::put(dir.path(), "pale.json", pale);
+        let ui = demo::ui_with(None, testkit::prefs_in(dir.path()));
+        let mut rt = testkit::runtime(ui, (1200.0, 800.0));
+        testkit::step(&mut rt);
+        for stem in ["unreadable", "pale"] {
+            Appearance::use_theme(&mut rt.state, &Choice::User(stem.into()));
+        }
+        let themes = dir.path().join("mindrune").join("themes");
+        let files = || {
+            ["unreadable.json", "pale.json"].map(|file| std::fs::read(themes.join(file)).unwrap())
+        };
+        let (settings, before) = (rt.state.appearance.settings.clone(), files());
+        let built_in = |rt: &Runtime<Ui>, dark: bool| {
+            std::ptr::eq(&*rt.state.appearance.look(dark), crate::theme::kit(dark))
+        };
+        // A show without the option changes nothing about the theme.
+        rt.update(|ui, tx| launched_again(ui, tx, None, false));
+        rt.settle_all();
+        testkit::step(&mut rt);
+        assert!(!built_in(&rt, true) && !built_in(&rt, false));
+        let dim = rune::color::hex("#202020").unwrap();
+        let drawn_dim =
+            |rt: &Runtime<Ui>| rt.elements().iter().any(|e| !e.exiting && e.fill == dim);
+        assert!(drawn_dim(&rt), "the theme's window");
+        rt.update(|ui, tx| launched_again(ui, tx, None, true));
+        rt.settle_all();
+        testkit::step(&mut rt);
+        assert!(built_in(&rt, true) && built_in(&rt, false));
+        assert!(!drawn_dim(&rt), "drawn again");
+        // For the rest of the run, also after a later show without it.
+        rt.update(|ui, tx| launched_again(ui, tx, None, false));
+        assert!(built_in(&rt, true) && built_in(&rt, false));
+        assert_eq!(rt.state.appearance.settings, settings, "the settings stay");
+        let kept = testkit::prefs_in(dir.path()).get::<serde_json::Value>(SETTINGS_KEY);
+        assert_eq!(kept.map(|kept| Settings::from_value(&kept)), Some(settings));
+        assert_eq!(files(), before, "the files stay");
     }
 
     #[test]
@@ -2902,7 +3225,7 @@ mod tests {
         rt.state.folder_exists = |_| false;
         let sessions = rt.state.app.sessions.len();
         let focused = testkit::focused(&rt);
-        rt.update(|ui, tx| launched_again(ui, tx, Some("/home/alex/gone".into())));
+        rt.update(|ui, tx| launched_again(ui, tx, Some("/home/alex/gone".into()), false));
         testkit::step(&mut rt);
         assert_eq!(rt.state.app.sessions.len(), sessions);
         assert_eq!(testkit::focused(&rt), focused);
@@ -2914,7 +3237,7 @@ mod tests {
         let mut rt = testkit::window("signed-out");
         let sessions = rt.state.app.sessions.len();
         let folder = dir.path().to_path_buf();
-        rt.update(|ui, tx| launched_again(ui, tx, Some(folder)));
+        rt.update(|ui, tx| launched_again(ui, tx, Some(folder), false));
         testkit::step(&mut rt);
         assert_eq!(rt.state.app.sessions.len(), sessions);
         assert_ne!(rt.state.app.screen, Screen::Main);
@@ -2928,7 +3251,7 @@ mod tests {
         let sessions = rt.state.app.sessions.len();
         let focused = testkit::focused(&rt);
         let folder = dir.path().to_path_buf();
-        rt.update(|ui, tx| launched_again(ui, tx, Some(folder)));
+        rt.update(|ui, tx| launched_again(ui, tx, Some(folder), false));
         testkit::step(&mut rt);
         assert_eq!(rt.state.app.sessions.len(), sessions);
         assert_eq!(testkit::focused(&rt), focused);

@@ -1,4 +1,4 @@
-//! The plain-text rules shared by a task list and an offer of choices.
+//! The plain-text rules shared by a task list, an offer of choices and a theme file.
 
 /// The direction marks that can make a text read differently from what it holds.
 const DIRECTION_MARKS: [char; 12] = [
@@ -22,6 +22,18 @@ pub(crate) fn one_line(text: &str) -> String {
         .filter(|word| !word.is_empty())
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+/// A text as plain text: one line, with no control character and no hidden one (a direction
+/// mark, an invisible character), trimmed and cut to `max` characters. A cut that ends on a
+/// space is trimmed again, so the text cut is plain text that reads back the same.
+pub fn plain_text(text: &str, max: usize) -> String {
+    let plain: String = text
+        .chars()
+        .filter(|&c| !is_hidden(c) && (c.is_whitespace() || is_plain(c)))
+        .collect();
+    let cut: String = one_line(&plain).chars().take(max).collect();
+    cut.trim_end().to_owned()
 }
 
 /// Whether a character can be shown as plain text: it is no control character and not hidden.
@@ -64,5 +76,20 @@ mod tests {
         ] {
             assert!(!is_plain(c), "{:?}", c);
         }
+    }
+
+    #[test]
+    fn plain_text_is_one_plain_line_cut_to_its_limit() {
+        assert_eq!(plain_text(" \u{202E}Har\nbour\u{200B} ", 60), "Har bour");
+        assert_eq!(plain_text("Harbour", 3), "Har");
+        assert_eq!(plain_text("\u{2066}\u{7}\n", 60), "");
+    }
+
+    #[test]
+    fn a_cut_on_a_space_leaves_no_space_at_the_end() {
+        let text = format!("{} b", "a".repeat(59));
+        let cut = plain_text(&text, 60);
+        assert_eq!(cut, "a".repeat(59));
+        assert_eq!(plain_text(&cut, 60), cut, "the same when cut again");
     }
 }

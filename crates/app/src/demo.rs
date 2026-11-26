@@ -11,6 +11,7 @@
 //! turn. Events outside a turn are given with `FakeAgent::emit`.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mr_agent::{
     Account, Attachment, Choice, Choices, ContextBreakdown, ContextKind, ContextPart, FakeAgent,
@@ -19,6 +20,8 @@ use mr_agent::{
     SessionId, StoredHistory, StoredSession, TaskChange, TaskStatus, TaskStep, ToolCallId,
     ToolDetail, ToolOutcome, TurnSummary, UsageLimits, UserRequest, UserRequestKind,
 };
+use mr_core::theme::Theme;
+use mr_core::theme::keys::Key;
 use mr_core::{
     AttachKind, Branch, Chip, ChipState, Effect, FromBackend, GroupId, HistoryState, ItemBody,
     Launch, Leaving, Mark, Phase, Place, Prepared, Problem, Remote, Screen, SessionKey,
@@ -27,6 +30,9 @@ use mr_core::{
 use rune::prefs::Prefs;
 use rune::{PointerPress, TextEdit};
 
+use crate::appearance::fonts::Fonts;
+use crate::appearance::{self, Appearance, Host, Stored};
+use crate::appearance_window::Link;
 use crate::glue::{
     self, DragFrom, DropTarget, MenuTarget, Picker, Renaming, RowDrag, SideMenu, Ui,
 };
@@ -39,6 +45,21 @@ pub(crate) const NOW_UNIX: i64 = 1_800_000_000;
 
 /// The most pumps a scene waits for a state before it gives up.
 const MAX_PUMPS: usize = 50;
+
+/// The theme "Harbour" by alex, dark, as the kept fixture of the theme file has it: the user's
+/// theme of the scenes of the Appearance window and of the main window wearing it.
+pub(crate) const HARBOUR: &[u8] =
+    include_bytes!("../../core/tests/fixtures/themes/format-1-harbour.json");
+
+/// Whether the demo's window is dark, as Rune's `--theme` makes it: what the scenes of the
+/// Appearance screen choose the side shown by, before the window has drawn. Dark unless the
+/// binary says otherwise ([`set_dark`]); a test's window is dark.
+static DARK: AtomicBool = AtomicBool::new(true);
+
+/// Tells the scenes whether the demo's window will be dark.
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, Ordering::Relaxed);
+}
 
 /// A window state over a `FakeAgent` signed in as alex on the Max plan, with settings kept in
 /// memory, started in the demo's folder.
@@ -68,7 +89,7 @@ pub(crate) fn ui_with(folder: Option<&str>, prefs: Prefs) -> Ui {
         home: "/home/alex".into(),
         ..Launch::default()
     };
-    let mut ui = Ui::new(Arc::new(fake.clone()), Some(fake), launch, prefs);
+    let mut ui = Ui::new(Arc::new(fake.clone()), Some(fake), launch, prefs, false);
     ui.unix_clock = || NOW_UNIX;
     ui.app.now_unix = NOW_UNIX;
     ui.folder_exists = |_| true;
@@ -155,11 +176,21 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("tasks", tasks),
     ("tasks-folded", tasks_folded),
     ("choices", choices),
+    ("theme-harbour", theme_harbour),
+    ("theme-large", theme_large),
 ];
 
 /// Replaces the state with a fresh demo state.
 fn fresh(ui: &mut Ui) {
-    *ui = self::ui();
+    replace(ui, self::ui());
+}
+
+/// Replaces the state with `new`, keeping what reaches the Appearance window: a scene runs on the
+/// state the window was linked to, and the link stays for the run.
+fn replace(ui: &mut Ui, new: Ui) {
+    let window = std::mem::replace(&mut ui.appearance_window, Link::none());
+    *ui = new;
+    ui.appearance_window = window;
 }
 
 /// Starts the backend with a waker that does nothing: in the demo, `pump` takes
@@ -709,6 +740,67 @@ fn choices(ui: &mut Ui) {
     });
 }
 
+/// The fonts the demo's computer has, made up: what the Appearance window's font lists show in
+/// the demo and in tests, where the computer's are never read.
+pub const FONTS: [&str; 4] = [
+    "Atkinson Hyperlegible",
+    "Fira Sans",
+    "JetBrains Mono",
+    "Noto Sans",
+];
+
+/// [`FONTS`], known.
+pub fn fonts() -> Fonts {
+    Fonts::Known(FONTS.map(String::from).to_vec())
+}
+
+/// The theme Harbour of the user's among the themes, in memory and not in use, and the
+/// Appearance screen open on the built-in theme of the side the window shows: the Appearance
+/// window's `appearance` scene, on either window's state.
+pub(crate) fn shows_built_in<H: Host>(host: &mut H) {
+    let theme = Theme::parse(HARBOUR, "harbour").expect("the kept fixture is a theme");
+    host.parts().0.themes.push(Stored {
+        stem: "harbour".into(),
+        theme,
+    });
+    Appearance::open_screen(host, DARK.load(Ordering::Relaxed));
+}
+
+/// [`shows_built_in`] with Harbour chosen in the list: the main window wears it, though it is
+/// not in use, and the Appearance window shows its colours. The Appearance window's
+/// `appearance-theme` scene.
+pub(crate) fn shows_harbour<H: Host>(host: &mut H) {
+    shows_built_in(host);
+    if let Some(screen) = &mut host.parts().0.screen {
+        screen.selected = appearance::Choice::User("harbour".into());
+    }
+}
+
+/// [`shows_harbour`] with the colour picker open on the colour of a ready session's header, the
+/// screen scrolled so its row is in view with room for the picker under it. The Appearance
+/// window's `appearance-picker` scene.
+pub(crate) fn picks_a_colour<H: Host>(host: &mut H) {
+    shows_harbour(host);
+    let key = Key::StatusReadyBackground;
+    Appearance::open_picker(host, key);
+    if let Some(screen) = &mut host.parts().0.screen {
+        screen.reveal = Some(format!("mr-color-{}", key.id()));
+    }
+}
+
+/// The `working` scene in the theme Harbour of the user's, which is not in use: the main window
+/// as it is while the Appearance window shows Harbour ([`shows_harbour`]).
+fn theme_harbour(ui: &mut Ui) {
+    working(ui);
+    shows_harbour(ui);
+}
+
+/// The `theme-harbour` scene with the window's text at its largest, 16 points.
+fn theme_large(ui: &mut Ui) {
+    theme_harbour(ui);
+    Appearance::set_text_size(ui, 16.0);
+}
+
 /// A reply, then the program dies.
 fn ended(ui: &mut Ui) {
     empty(ui);
@@ -1147,7 +1239,7 @@ fn folders(ui: &mut Ui) {
 /// As `mindrune` with no folder starts the first time: signed in, nothing stored, so nothing is
 /// shown and the conversation area says how to start.
 fn empty_start(ui: &mut Ui) {
-    *ui = ui_in(None);
+    replace(ui, ui_in(None));
     start(ui);
     pump_until(ui, "the main screen and the listing", |ui| {
         ui.app.screen == Screen::Main && ui.app.listed_all
@@ -1255,7 +1347,7 @@ fn look_models() -> Vec<ModelOption> {
 /// `ui_in`), so its answer is taken in here as the backend would hand it over. Returns the
 /// parser's key.
 fn parser_listed(ui: &mut Ui, history: Result<StoredHistory, &str>) -> SessionKey {
-    *ui = ui_in(None);
+    replace(ui, ui_in(None));
     let id = SessionId(PARSER_ID.into());
     fake(ui).set_sessions(vec![StoredSession {
         id: id.clone(),
@@ -2572,7 +2664,7 @@ mod tests {
             .into_iter()
             .find(|e| !e.exiting && e.path.contains(&header) && e.path.contains("/mr-mark/"))
             .map(|e| e.fill);
-        assert_eq!(dot, Some(crate::theme::ready().fill));
+        assert_eq!(dot, Some(crate::theme::kit(true).ready.fill));
         let sorted = key_of_title(&rt.state, "Sorting the soup recipes");
         assert!(!rt.state.app.tiles.contains(sorted));
         assert_eq!(
