@@ -14,7 +14,7 @@ use std::sync::Arc;
 use mr_core::theme::color::{Hsv, Rgba};
 use mr_core::theme::keys::Key;
 use mr_core::theme::{
-    Base, MAX_NAME, Mode, Resolved, Settings, Theme, ThemeError, file_stem, font_name, held_size,
+    Base, BuiltIn, MAX_NAME, Mode, Settings, Theme, ThemeError, file_stem, font_name, held_size,
 };
 use rune::prefs::Prefs;
 use rune::{TextEdit, Tx};
@@ -32,10 +32,10 @@ pub const MAX_THEMES: usize = 200;
 /// many values is written once.
 pub const WRITE_AFTER: f64 = 0.3;
 
-/// A theme by what names it: a built-in one by its base, a user's by its file stem.
+/// A theme by what names it: a built-in one by which it is, a user's by its file stem.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Choice {
-    BuiltIn(Base),
+    BuiltIn(BuiltIn),
     User(String),
 }
 
@@ -169,7 +169,9 @@ pub struct Appearance {
 /// changes.
 struct Wearing {
     base: Base,
-    /// The user's theme laid over the base; None for the built-in look.
+    /// The built-in theme worn; None for a user's.
+    built_in: Option<BuiltIn>,
+    /// The user's theme laid over the base; None for a built-in one.
     theme: Option<Theme>,
     text_size: f32,
     look: Arc<Look>,
@@ -473,30 +475,38 @@ impl Appearance {
     }
 
     /// The theme the window wears on the dark side, or the light one, while the screen is shut:
-    /// the one in use, or with `--default-theme` the built-in one.
+    /// the one in use, or with `--default-theme` the side's default built-in one, Slate when
+    /// dark and Light when light.
     pub fn worn(&self, dark: bool) -> Choice {
         if self.default_theme {
-            Choice::BuiltIn(if dark { Base::Dark } else { Base::Light })
+            Choice::BuiltIn(BuiltIn::default_for(side_base(dark)))
         } else {
             self.in_use(dark)
         }
     }
 
-    /// The theme in use on the dark side, or the light one: the one the settings name, or the
-    /// built-in one of that side when the settings name none, or a theme that is not loaded or
-    /// is of the other side's base. The setting itself is left as it is, so a file that comes
-    /// back is worn again.
+    /// The theme in use on the dark side, or the light one: the built-in theme of that side
+    /// the settings name by its id (`dark` for plain Dark), or the user's theme they name by
+    /// its stem; else the side's default built-in theme, Slate when dark and Light when light,
+    /// as when the settings name none, or a theme that is not loaded or is of the other side's
+    /// base. The setting itself is left as it is, so a file that comes back is worn again.
     pub fn in_use(&self, dark: bool) -> Choice {
-        let (named, base) = if dark {
-            (&self.settings.dark, Base::Dark)
+        let named = if dark {
+            self.settings.dark.as_deref()
         } else {
-            (&self.settings.light, Base::Light)
+            self.settings.light.as_deref()
         };
+        let base = side_base(dark);
+        let built_in = BuiltIn::ALL
+            .into_iter()
+            .find(|b| b.base() == base && named == Some(b.id()));
+        if let Some(built_in) = built_in {
+            return Choice::BuiltIn(built_in);
+        }
         named
-            .as_deref()
             .and_then(|stem| self.stored(stem))
             .filter(|stored| stored.theme.base() == base)
-            .map_or(Choice::BuiltIn(base), |stored| {
+            .map_or(Choice::BuiltIn(BuiltIn::default_for(base)), |stored| {
                 Choice::User(stored.stem.clone())
             })
     }
@@ -512,16 +522,18 @@ impl Appearance {
     /// The base of the theme `choice` names: Dark for a stem no theme has.
     pub fn base_of(&self, choice: &Choice) -> Base {
         match choice {
-            Choice::BuiltIn(base) => *base,
+            Choice::BuiltIn(built_in) => built_in.base(),
             Choice::User(_) => self.theme(choice).map_or(Base::Dark, Theme::base),
         }
     }
 
     /// The look the window wears now, while the system is dark or not. While the screen is
     /// open, the theme chosen in it; else the theme in use on the side the mode shows, or with
-    /// `--default-theme` the built-in one of that side. Its text is of the size the settings
-    /// hold. The look worn last is kept, and given again while its base, its theme and its
-    /// size are the same; the theme is resolved only when one of them changed.
+    /// `--default-theme` the side's default built-in one. A built-in theme's colours, or a
+    /// user's, are laid over the plain look of its base; a stem no theme has is worn as Slate,
+    /// the default of Dark. Its text is of the size the settings hold. The look worn
+    /// last is kept, and given again while its base, its theme and its size are the same; the
+    /// theme is resolved only when one of them changed.
     pub fn look(&self, system_dark: bool) -> Arc<Look> {
         let choice = match &self.screen {
             Some(screen) => screen.selected.clone(),
@@ -530,20 +542,29 @@ impl Appearance {
         let size = self.text_size();
         let chosen = self.theme(&choice);
         let base = chosen.map_or_else(|| self.base_of(&choice), Theme::base);
+        let built_in = match &choice {
+            Choice::BuiltIn(built_in) => Some(*built_in),
+            Choice::User(_) => chosen.is_none().then(|| BuiltIn::default_for(base)),
+        };
         let mut wearing = self.wearing.borrow_mut();
         if let Some(worn) = wearing.as_ref()
             && worn.base == base
+            && worn.built_in == built_in
             && worn.theme.as_ref() == chosen
             && worn.text_size == size
         {
             return Arc::clone(&worn.look);
         }
-        let look = match chosen {
-            Some(chosen) => theme::look(base, &chosen.resolved(), size),
-            None => theme::look(base, &Resolved::default(), size),
+        let look = match built_in {
+            Some(built_in) => theme::look(base, built_in.resolved(), size),
+            None => {
+                let resolved = chosen.map(Theme::resolved).unwrap_or_default();
+                theme::look(base, &resolved, size)
+            }
         };
         *wearing = Some(Wearing {
             base,
+            built_in,
             theme: chosen.cloned(),
             text_size: size,
             look: Arc::clone(&look),
@@ -623,9 +644,11 @@ impl Appearance {
         save(host);
     }
 
-    /// Makes `choice` the theme of its base's side, and writes the settings. A choice made so
-    /// ends `--default-theme` for the rest of the run, so the window wears it. A stem no theme
-    /// has changes nothing.
+    /// Makes `choice` the theme of its base's side, and writes the settings: a user's theme by
+    /// its stem, a built-in one by its id, and the side's default built-in one as nothing, so a
+    /// side left alone and one set back to its default read the same. A choice made so ends
+    /// `--default-theme` for the rest of the run, so the window wears it. A stem no theme has
+    /// changes nothing.
     pub fn use_theme(host: &mut impl Host, choice: &Choice) {
         let appearance = host.parts().0;
         if let Choice::User(stem) = choice
@@ -634,13 +657,15 @@ impl Appearance {
             return;
         }
         appearance.default_theme = false;
-        let stem = match choice {
-            Choice::BuiltIn(_) => None,
+        let base = appearance.base_of(choice);
+        let named = match choice {
+            Choice::BuiltIn(built_in) if *built_in == BuiltIn::default_for(base) => None,
+            Choice::BuiltIn(built_in) => Some(built_in.id().to_owned()),
             Choice::User(stem) => Some(stem.clone()),
         };
-        match appearance.base_of(choice) {
-            Base::Dark => appearance.settings.dark = stem,
-            Base::Light => appearance.settings.light = stem,
+        match base {
+            Base::Dark => appearance.settings.dark = named,
+            Base::Light => appearance.settings.light = named,
         }
         save(host);
     }
@@ -667,12 +692,13 @@ impl Appearance {
     }
 
     /// The way back from a theme that cannot be read (Ctrl+Shift+0). With the screen shut, the
-    /// side shown now, as the mode and `system_dark` make it, goes back to its built-in theme.
-    /// With the screen open, the theme chosen in it is the one gone back from: the list chooses
-    /// the built-in theme of its base, as a way back chooses ([`Appearance::choose`]), so the
-    /// window wears it at once, and the setting of that base's side is cleared only when it
-    /// names the theme chosen. No other setting is touched; one cleared is written. The theme's
-    /// file is left alone.
+    /// side shown now, as the mode and `system_dark` make it, goes back to its default built-in
+    /// theme, Slate when dark and Light when light. With the screen open, the theme chosen in it
+    /// is the one gone back from: the list chooses the default built-in theme of its base, as a
+    /// way back chooses ([`Appearance::choose`]), so the window wears it at once, and the
+    /// setting of that base's side is cleared only when it names the theme chosen, by its stem
+    /// or, for plain Dark, by its id. No other setting is touched; one cleared is written. The
+    /// theme's file is left alone.
     pub fn back_to_built_in(host: &mut impl Host, system_dark: bool) {
         let Some(screen) = &host.appearance().screen else {
             let settings = &mut host.parts().0.settings;
@@ -686,39 +712,40 @@ impl Appearance {
         };
         let chosen = screen.selected.clone();
         let base = host.appearance().base_of(&chosen);
-        Appearance::choose(host, Choice::BuiltIn(base), true);
-        let Choice::User(stem) = chosen else {
-            return;
+        Appearance::choose(host, Choice::BuiltIn(BuiltIn::default_for(base)), true);
+        let named = match &chosen {
+            Choice::BuiltIn(built_in) => built_in.id(),
+            Choice::User(stem) => stem,
         };
         let settings = &mut host.parts().0.settings;
         let side = match base {
             Base::Dark => &mut settings.dark,
             Base::Light => &mut settings.light,
         };
-        if side.as_deref() == Some(stem.as_str()) {
+        if side.as_deref() == Some(named) {
             *side = None;
             save(host);
         }
     }
 
-    /// Wears the built-in themes for the rest of the run, as a launch with `--default-theme`
-    /// does. The settings and the themes stay as they are.
+    /// Wears the default built-in themes for the rest of the run, as a launch with
+    /// `--default-theme` does. The settings and the themes stay as they are.
     pub fn wear_built_in(&mut self) {
         self.default_theme = true;
     }
 
-    /// What a later launch with `--default-theme` asks of this one: the built-in themes are
-    /// worn for the rest of the run ([`Appearance::wear_built_in`]), and an open screen is
-    /// brought back as the shortcut's way back brings it: its list chooses the built-in theme
-    /// of the base the window shows, a colour being typed is put back, a name being typed is
-    /// dropped. The settings and the files stay as they are.
+    /// What a later launch with `--default-theme` asks of this one: the default built-in themes
+    /// are worn for the rest of the run ([`Appearance::wear_built_in`]), and an open screen is
+    /// brought back as the shortcut's way back brings it: its list chooses the default built-in
+    /// theme of the base the window shows, a colour being typed is put back, a name being typed
+    /// is dropped. The settings and the files stay as they are.
     pub fn wear_built_in_now(host: &mut impl Host) {
         host.parts().0.wear_built_in();
         let Some(screen) = &host.appearance().screen else {
             return;
         };
         let base = host.appearance().base_of(&screen.selected);
-        Appearance::choose(host, Choice::BuiltIn(base), true);
+        Appearance::choose(host, Choice::BuiltIn(BuiltIn::default_for(base)), true);
     }
 
     /// Makes a theme of the user's from `of`, and writes its file at once: its colours, its base,
@@ -729,7 +756,7 @@ impl Appearance {
     pub fn clone_theme(host: &mut impl Host, of: &Choice) -> Choice {
         let appearance = host.parts().0;
         let mut theme = match of {
-            Choice::BuiltIn(base) => built_in(*base),
+            Choice::BuiltIn(built_in) => built_in.theme(),
             Choice::User(stem) => match appearance.stored(stem) {
                 Some(stored) => stored.theme.clone(),
                 None => return of.clone(),
@@ -823,7 +850,8 @@ impl Appearance {
     }
 
     /// Writes the theme `choice` names to `file`, through a temporary file beside it: a user's as
-    /// its file is, a built-in one as a theme that sets no colour. The themes folder is not
+    /// its file is, a built-in one as its file would be (Slate with all its colours, Dark and
+    /// Light as a theme that sets no colour). The themes folder is not
     /// touched. A stem that names nothing writes nothing, and is refused; so is a place inside
     /// Claude Code's folder.
     pub fn export(host: &impl Host, of: &Choice, file: &Path) -> Result<(), String> {
@@ -833,7 +861,7 @@ impl Appearance {
             return Err("A theme cannot be saved inside Claude Code's folder.".to_owned());
         }
         let json = match of {
-            Choice::BuiltIn(base) => built_in(*base).to_json(),
+            Choice::BuiltIn(built_in) => built_in.theme().to_json(),
             Choice::User(stem) => match host.appearance().stored(stem) {
                 Some(stored) => stored.theme.to_json(),
                 None => return Err("That theme is no longer there.".to_owned()),
@@ -1038,12 +1066,9 @@ impl Appearance {
     }
 }
 
-/// The built-in theme of `base` as a theme of the user's would be: its name, and no colour.
-fn built_in(base: Base) -> Theme {
-    match base {
-        Base::Dark => Theme::new("Dark", base),
-        Base::Light => Theme::new("Light", base),
-    }
+/// The base of the dark side, or the light one.
+fn side_base(dark: bool) -> Base {
+    if dark { Base::Dark } else { Base::Light }
 }
 
 /// Claude Code's folder, found as the agent finds it (`CLAUDE_CONFIG_DIR`, else `.claude` in the
@@ -1115,7 +1140,8 @@ mod tests {
     use mr_core::theme::color::Rgba;
     use mr_core::theme::keys::Key as ThemeKey;
     use mr_core::theme::{
-        Base, MAX_FILE_BYTES, MAX_NAME, Mode, Settings, Theme, ThemeError, is_file_stem,
+        Base, BuiltIn, MAX_FILE_BYTES, MAX_NAME, Mode, Resolved, Settings, Theme, ThemeError,
+        is_file_stem,
     };
     use rune::prefs::Prefs;
     use rune::{Key, Runtime};
@@ -1202,7 +1228,7 @@ mod tests {
             &*size(&mut appearance, 13.4),
             theme::kit(true)
         ));
-        let largest = theme::look(Base::Dark, &Resolved::default(), 16.0);
+        let largest = theme::look(Base::Dark, BuiltIn::Slate.resolved(), 16.0);
         assert!(Arc::ptr_eq(&size(&mut appearance, 40.0), &largest));
         assert!(std::ptr::eq(
             &*size(&mut appearance, f32::NAN),
@@ -1223,7 +1249,7 @@ mod tests {
         let again = Appearance::open(&prefs_in(dir.path()), false);
         assert_eq!(again.settings.mode, Mode::Dark);
         assert_eq!(again.in_use(true), Choice::User("harbour".into()));
-        assert_eq!(again.in_use(false), Choice::BuiltIn(Base::Light));
+        assert_eq!(again.in_use(false), Choice::BuiltIn(BuiltIn::Light));
         let look = again.look(false);
         assert!(look.dark, "dark though the system is light");
         assert_eq!(look.c.page, rune::color::hex(HARBOUR_WINDOW).unwrap());
@@ -1240,7 +1266,7 @@ mod tests {
         assert_eq!(ui.appearance.settings.text_size, 15.0);
         let again = Appearance::open(&prefs_in(dir.path()), false);
         assert_eq!(again.settings.text_size, 15.0);
-        let at_15 = theme::look(Base::Dark, &Resolved::default(), 15.0);
+        let at_15 = theme::look(Base::Dark, BuiltIn::Slate.resolved(), 15.0);
         assert!(Arc::ptr_eq(&again.look(true), &at_15), "worn at 15");
         // A size is held to a whole one within the range.
         for (asked, held) in [(40.0, 16.0), (13.4, 13.0), (f32::NAN, 13.0), (11.0, 12.0)] {
@@ -1341,7 +1367,7 @@ mod tests {
         dark_named(dir.path(), "harbour");
         let appearance = Appearance::open(&prefs_in(dir.path()), false);
         assert!(std::ptr::eq(&*appearance.look(true), theme::kit(true)));
-        assert_eq!(appearance.in_use(true), Choice::BuiltIn(Base::Dark));
+        assert_eq!(appearance.in_use(true), Choice::BuiltIn(BuiltIn::Slate));
         assert_eq!(appearance.settings.dark.as_deref(), Some("harbour"));
         // The file comes back: it is used again.
         put(dir.path(), "harbour.json", HARBOUR);
@@ -1361,7 +1387,7 @@ mod tests {
             .set(SETTINGS_KEY, &settings.to_value())
             .unwrap();
         let appearance = Appearance::open(&prefs_in(dir.path()), false);
-        assert_eq!(appearance.in_use(false), Choice::BuiltIn(Base::Light));
+        assert_eq!(appearance.in_use(false), Choice::BuiltIn(BuiltIn::Light));
         assert!(std::ptr::eq(&*appearance.look(false), theme::kit(false)));
         assert_eq!(appearance.settings.light.as_deref(), Some("harbour"));
     }
@@ -1428,8 +1454,8 @@ mod tests {
         let ui = &mut rt.state;
         assert_eq!(ui.appearance.settings.light, None);
         assert_eq!(ui.appearance.settings.dark.as_deref(), Some("harbour"));
-        // A built-in theme chosen is that side's setting cleared.
-        Appearance::use_theme(ui, &Choice::BuiltIn(Base::Dark));
+        // The side's default built-in theme chosen is that side's setting cleared.
+        Appearance::use_theme(ui, &Choice::BuiltIn(BuiltIn::Slate));
         assert_eq!(ui.appearance.settings.dark, None);
         // A stem that names nothing changes nothing.
         Appearance::use_theme(ui, &Choice::User("quay".into()));
@@ -1443,15 +1469,18 @@ mod tests {
         let mut appearance = Appearance::open(&prefs_in(dir.path()), false);
         let paper = Choice::User("paper".into());
         assert_eq!(appearance.base_of(&paper), Base::Light);
-        assert_eq!(appearance.base_of(&Choice::BuiltIn(Base::Dark)), Base::Dark);
-        assert!(appearance.theme(&Choice::BuiltIn(Base::Light)).is_none());
+        assert_eq!(
+            appearance.base_of(&Choice::BuiltIn(BuiltIn::Dark)),
+            Base::Dark
+        );
+        assert!(appearance.theme(&Choice::BuiltIn(BuiltIn::Light)).is_none());
         assert_eq!(appearance.theme(&paper).unwrap().name(), "Paper");
         appearance.screen = Some(Screen::new(paper.clone()));
         // A light theme chosen while the window is dark shows the window light.
         let look = appearance.look(true);
         assert!(!look.dark);
         assert_eq!(look.c.page, rune::color::hex("#f6f1e7").unwrap());
-        appearance.screen = Some(Screen::new(Choice::BuiltIn(Base::Light)));
+        appearance.screen = Some(Screen::new(Choice::BuiltIn(BuiltIn::Light)));
         assert!(std::ptr::eq(&*appearance.look(true), theme::kit(false)));
         appearance.screen = None;
         assert!(std::ptr::eq(&*appearance.look(true), theme::kit(true)));
@@ -1459,17 +1488,23 @@ mod tests {
 
     #[test]
     fn no_settings_make_in_use_panic() {
-        for value in [
-            serde_json::json!(null),
-            serde_json::json!({"dark": "dark", "light": "../x", "mode": "light"}),
-            serde_json::json!({"dark": "a".repeat(1 << 16), "light": 7}),
+        // Each with the built-in theme the dark side wears: `dark` names plain Dark.
+        for (value, when_dark) in [
+            (serde_json::json!(null), BuiltIn::Slate),
+            (
+                serde_json::json!({"dark": "dark", "light": "../x", "mode": "light"}),
+                BuiltIn::Dark,
+            ),
+            (
+                serde_json::json!({"dark": "a".repeat(1 << 16), "light": 7}),
+                BuiltIn::Slate,
+            ),
         ] {
             let mut prefs = Prefs::memory();
             prefs.set(SETTINGS_KEY, &value).unwrap();
             let appearance = Appearance::open(&prefs, false);
-            for dark in [true, false] {
-                let base = if dark { Base::Dark } else { Base::Light };
-                assert_eq!(appearance.in_use(dark), Choice::BuiltIn(base));
+            for (dark, built_in) in [(true, when_dark), (false, BuiltIn::Light)] {
+                assert_eq!(appearance.in_use(dark), Choice::BuiltIn(built_in));
                 let _ = appearance.look(dark);
             }
         }
@@ -1510,14 +1545,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         put(dir.path(), "harbour.json", HARBOUR);
         let mut ui = demo::ui_with(None, prefs_in(dir.path()));
-        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Dark));
+        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Dark));
         assert_eq!(clone, Choice::User("dark-copy".into()));
         let written = on_disk(dir.path(), "dark-copy");
         assert_eq!(written.name(), "Dark copy");
         assert_eq!(written.base(), Base::Dark);
         assert!(ThemeKey::ALL.iter().all(|&key| written.get(key).is_none()));
         assert_eq!(ui.appearance.theme(&clone), Some(&written));
-        let again = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Dark));
+        let again = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Dark));
         assert_eq!(again, Choice::User("dark-copy-2".into()));
         assert_eq!(on_disk(dir.path(), "dark-copy-2").name(), "Dark copy 2");
         let of_harbour = Appearance::clone_theme(&mut ui, &Choice::User("harbour".into()));
@@ -1529,7 +1564,7 @@ mod tests {
             written.get(ThemeKey::WindowBackground),
             Some(colour(HARBOUR_WINDOW))
         );
-        let light = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Light));
+        let light = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Light));
         assert_eq!(light, Choice::User("light-copy".into()));
         assert_eq!(on_disk(dir.path(), "light-copy").base(), Base::Light);
         assert_eq!(
@@ -1647,7 +1682,7 @@ mod tests {
         assert_eq!(files_in(&themes_of(dir.path())), ["paper.json"]);
         assert_eq!(stems(&ui), ["paper"]);
         assert_eq!(ui.appearance.settings.dark, None);
-        assert_eq!(ui.appearance.in_use(true), Choice::BuiltIn(Base::Dark));
+        assert_eq!(ui.appearance.in_use(true), Choice::BuiltIn(BuiltIn::Slate));
         let again = Appearance::open(&prefs_in(dir.path()), false);
         assert_eq!(again.settings.dark, None, "written");
         assert_eq!(again.settings.light.as_deref(), Some("paper"), "left alone");
@@ -1667,7 +1702,7 @@ mod tests {
         std::os::unix::fs::symlink(themes.join("gone.json"), themes.join("quay.json")).unwrap();
         let mut ui = demo::ui_with(None, prefs_in(dir.path()));
         assert!(ui.appearance.themes.is_empty());
-        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Dark));
+        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Dark));
         assert_eq!(clone, Choice::User("dark-copy-2".into()));
         assert!(themes.join("dark-copy.json").is_dir());
         #[cfg(unix)]
@@ -1835,12 +1870,12 @@ mod tests {
         assert_eq!(again, Choice::User("harbour-2".into()));
         let resolved = |choice: &Choice| ui.appearance.theme(choice).unwrap().resolved();
         assert_eq!(resolved(&again), resolved(&harbour));
-        for (base, name, id) in [
-            (Base::Dark, "Dark", "dark"),
-            (Base::Light, "Light", "light"),
+        for (built_in, name, id) in [
+            (BuiltIn::Dark, "Dark", "dark"),
+            (BuiltIn::Light, "Light", "light"),
         ] {
             let out = dir.path().join(format!("{id}.json"));
-            Appearance::export(&ui, &Choice::BuiltIn(base), &out).unwrap();
+            Appearance::export(&ui, &Choice::BuiltIn(built_in), &out).unwrap();
             let value: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
             assert_eq!(value["colors"], serde_json::json!({}));
             assert_eq!(value["name"], name);
@@ -1854,7 +1889,7 @@ mod tests {
         );
         assert!(!missing.exists());
         // An export writes over the file chosen, through a file beside it that is gone after.
-        Appearance::export(&ui, &Choice::BuiltIn(Base::Dark), &out).unwrap();
+        Appearance::export(&ui, &Choice::BuiltIn(BuiltIn::Dark), &out).unwrap();
         let written: Value = serde_json::from_slice(&std::fs::read(&out).unwrap()).unwrap();
         assert_eq!(written["name"], "Dark");
         assert_eq!(
@@ -1874,7 +1909,7 @@ mod tests {
         std::fs::create_dir(&claude).unwrap();
         let mut ui = demo::ui_with(None, Prefs::memory());
         ui.appearance.claude_dir = Some(claude.clone());
-        let dark = Choice::BuiltIn(Base::Dark);
+        let dark = Choice::BuiltIn(BuiltIn::Dark);
         let refused = Err("A theme cannot be saved inside Claude Code's folder.".to_owned());
         let other = dir.path().join("other");
         std::fs::create_dir(&other).unwrap();
@@ -1899,7 +1934,7 @@ mod tests {
     fn without_a_folder_everything_still_works_in_memory() {
         // Review Focus 5
         let mut ui = demo::ui_with(None, Prefs::memory());
-        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Dark));
+        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Dark));
         assert_eq!(clone, Choice::User("dark-copy".into()));
         let red = colour("#ff0000");
         Appearance::set_color(&mut ui, "dark-copy", ThemeKey::WindowBackground, Some(red));
@@ -1964,7 +1999,7 @@ mod tests {
         assert_eq!(theme.get(ThemeKey::WindowBackground), Some(red));
         // A clone and an import that cannot be written are kept for the run.
         ui.appearance.problem = None;
-        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Dark));
+        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Dark));
         assert_eq!(clone, Choice::User("dark-copy".into()));
         assert_eq!(ui.appearance.theme(&clone).unwrap().name(), "Dark copy");
         assert_unsaved(&ui);
@@ -2055,7 +2090,7 @@ mod tests {
         );
         assert_eq!(ui.appearance.problem, said, "Harbour still waits");
         // So after an action's own line is taken away, and after a delete.
-        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Light));
+        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Light));
         assert_eq!(ui.appearance.problem, said, "after a clone");
         Appearance::delete(
             &mut ui,
@@ -2081,7 +2116,7 @@ mod tests {
         let mut ui = demo::ui_with(None, prefs_in(dir.path()));
         std::fs::create_dir_all(dir.path().join("mindrune")).unwrap();
         unwritable(dir.path());
-        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Dark));
+        let clone = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Dark));
         assert_eq!(clone, Choice::User("dark-copy".into()));
         // The folder comes back, with a file of the clone's name in it, put there by hand.
         writable(dir.path());
@@ -2100,7 +2135,7 @@ mod tests {
         assert!(ui.appearance.themes.is_empty());
         assert_eq!(std::fs::read(&file).unwrap(), by_hand.as_bytes());
         // Once a new theme's file is made, later changes are written over it.
-        let other = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(Base::Light));
+        let other = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Light));
         assert_eq!(other, Choice::User("light-copy".into()));
         Appearance::set_color(&mut ui, "light-copy", ThemeKey::WindowBackground, Some(red));
         Appearance::write_all(&mut ui);
@@ -2212,7 +2247,7 @@ mod tests {
         let prefs = prefs_in(dir.path());
         let appearance = Appearance::open(&prefs, false);
         let mut host = Bare { appearance, prefs };
-        let clone = Appearance::clone_theme(&mut host, &Choice::BuiltIn(Base::Dark));
+        let clone = Appearance::clone_theme(&mut host, &Choice::BuiltIn(BuiltIn::Dark));
         assert_eq!(clone, Choice::User("dark-copy".into()));
         let stems: Vec<&str> = host.appearance.themes.iter().map(|s| &*s.stem).collect();
         assert_eq!(stems, ["dark-copy", "harbour"]);
@@ -2234,5 +2269,156 @@ mod tests {
         let again = Appearance::open(&prefs_in(dir.path()), false);
         assert_eq!(again.settings.mode, Mode::Dark);
         assert_eq!(again.in_use(true), clone);
+    }
+
+    #[test]
+    fn a_fresh_start_wears_slate_when_dark_and_light_when_light() {
+        let dir = tempfile::tempdir().unwrap();
+        let appearance = Appearance::open(&prefs_in(dir.path()), false);
+        assert_eq!(appearance.in_use(true), Choice::BuiltIn(BuiltIn::Slate));
+        assert_eq!(appearance.in_use(false), Choice::BuiltIn(BuiltIn::Light));
+        let worn = appearance.look(true);
+        assert_eq!(
+            theme::drawn(&worn, ThemeKey::WindowBackground),
+            colour("#1a212c")
+        );
+    }
+
+    #[test]
+    fn plain_dark_chosen_is_kept_as_dark_and_slate_as_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui = demo::ui_with(None, prefs_in(dir.path()));
+        Appearance::use_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Dark));
+        assert_eq!(ui.appearance.settings.dark.as_deref(), Some("dark"));
+        assert_eq!(ui.appearance.in_use(true), Choice::BuiltIn(BuiltIn::Dark));
+        let plain = theme::look(Base::Dark, &Resolved::default(), ui.appearance.text_size());
+        assert!(Arc::ptr_eq(&ui.appearance.look(true), &plain), "plain Dark");
+        let again = Appearance::open(&prefs_in(dir.path()), false);
+        assert_eq!(again.settings.dark.as_deref(), Some("dark"));
+        assert_eq!(again.in_use(true), Choice::BuiltIn(BuiltIn::Dark));
+        Appearance::use_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Slate));
+        assert_eq!(ui.appearance.settings.dark, None);
+        assert_eq!(ui.appearance.in_use(true), Choice::BuiltIn(BuiltIn::Slate));
+        let again = Appearance::open(&prefs_in(dir.path()), false);
+        assert_eq!(again.settings.dark, None);
+        // Light is its side's default: kept as nothing too.
+        Appearance::use_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Light));
+        assert_eq!(ui.appearance.settings.light, None);
+    }
+
+    #[test]
+    fn a_slate_file_and_setting_from_before_give_the_built_in_slate() {
+        // Review Focus 1
+        let dir = tempfile::tempdir().unwrap();
+        let old = r##"{"name": "Slate", "base": "dark",
+            "colors": {"window.background": "#223344"}}"##;
+        put(dir.path(), "slate.json", old);
+        dark_named(dir.path(), "slate");
+        let appearance = Appearance::open(&prefs_in(dir.path()), false);
+        assert!(appearance.themes.iter().all(|s| s.stem != "slate"));
+        assert_eq!(appearance.in_use(true), Choice::BuiltIn(BuiltIn::Slate));
+        assert!(std::ptr::eq(&*appearance.look(true), theme::kit(true)));
+    }
+
+    #[test]
+    fn a_users_dark_theme_still_starts_from_plain_dark() {
+        let dir = tempfile::tempdir().unwrap();
+        put(
+            dir.path(),
+            "bare.json",
+            r#"{"name": "Bare", "base": "dark"}"#,
+        );
+        dark_named(dir.path(), "bare");
+        let appearance = Appearance::open(&prefs_in(dir.path()), false);
+        assert_eq!(appearance.in_use(true), Choice::User("bare".into()));
+        let worn = appearance.look(true);
+        let plain = theme::look(Base::Dark, &Resolved::default(), appearance.text_size());
+        assert_eq!(worn.kit.c.page, plain.kit.c.page);
+        assert_ne!(worn.kit.c.page, theme::kit(true).kit.c.page);
+    }
+
+    #[test]
+    fn the_way_back_from_plain_dark_chooses_slate_and_clears_the_setting() {
+        // Review Focus 4
+        let dir = tempfile::tempdir().unwrap();
+        dark_named(dir.path(), "dark");
+        let mut ui = demo::ui_with(None, prefs_in(dir.path()));
+        assert_eq!(ui.appearance.in_use(true), Choice::BuiltIn(BuiltIn::Dark));
+        Appearance::open_screen(&mut ui, true);
+        let screen = ui.appearance.screen.as_ref().unwrap();
+        assert_eq!(screen.selected, Choice::BuiltIn(BuiltIn::Dark));
+        Appearance::back_to_built_in(&mut ui, true);
+        let screen = ui.appearance.screen.as_ref().unwrap();
+        assert_eq!(screen.selected, Choice::BuiltIn(BuiltIn::Slate));
+        assert_eq!(ui.appearance.settings.dark, None);
+        let again = Appearance::open(&prefs_in(dir.path()), false);
+        assert_eq!(again.settings.dark, None, "written");
+        // Slate chosen and in use: the way back chooses it again and writes nothing.
+        let kept = prefs_in(dir.path()).get::<Value>(SETTINGS_KEY);
+        Appearance::back_to_built_in(&mut ui, true);
+        let screen = ui.appearance.screen.as_ref().unwrap();
+        assert_eq!(screen.selected, Choice::BuiltIn(BuiltIn::Slate));
+        assert_eq!(ui.appearance.settings.dark, None);
+        assert_eq!(
+            prefs_in(dir.path()).get::<Value>(SETTINGS_KEY),
+            kept,
+            "nothing written"
+        );
+    }
+
+    #[test]
+    fn default_theme_wears_slate_when_dark() {
+        let dir = tempfile::tempdir().unwrap();
+        dark_named(dir.path(), "dark");
+        let mut appearance = Appearance::open(&prefs_in(dir.path()), false);
+        assert_eq!(appearance.worn(true), Choice::BuiltIn(BuiltIn::Dark));
+        appearance.wear_built_in();
+        assert_eq!(appearance.worn(true), Choice::BuiltIn(BuiltIn::Slate));
+        assert_eq!(appearance.worn(false), Choice::BuiltIn(BuiltIn::Light));
+        assert!(std::ptr::eq(&*appearance.look(true), theme::kit(true)));
+        assert_eq!(appearance.settings.dark.as_deref(), Some("dark"), "kept");
+        // Asked for by a later launch with the screen open on plain Dark: Slate is chosen.
+        let mut ui = demo::ui_with(None, prefs_in(dir.path()));
+        Appearance::open_screen(&mut ui, true);
+        Appearance::wear_built_in_now(&mut ui);
+        let screen = ui.appearance.screen.as_ref().unwrap();
+        assert_eq!(screen.selected, Choice::BuiltIn(BuiltIn::Slate));
+    }
+
+    #[test]
+    fn slate_cloned_is_a_whole_copy_and_exported_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui = demo::ui_with(None, prefs_in(dir.path()));
+        let copy = Appearance::clone_theme(&mut ui, &Choice::BuiltIn(BuiltIn::Slate));
+        assert_eq!(copy, Choice::User("slate-copy".into()));
+        let theme = ui.appearance.theme(&copy).unwrap();
+        assert_eq!(theme.name(), "Slate copy");
+        assert_eq!(theme.base(), Base::Dark);
+        assert_eq!(theme.resolved(), *BuiltIn::Slate.resolved());
+        assert_eq!(
+            on_disk(dir.path(), "slate-copy").resolved(),
+            theme.resolved()
+        );
+        let out = dir.path().join("slate.json");
+        Appearance::export(&ui, &Choice::BuiltIn(BuiltIn::Slate), &out).unwrap();
+        let exported = Theme::parse(&std::fs::read(&out).unwrap(), "slate").unwrap();
+        assert_eq!(exported.name(), "Slate");
+        assert_eq!(exported.base(), Base::Dark);
+        assert_eq!(exported.resolved(), *BuiltIn::Slate.resolved());
+    }
+
+    #[test]
+    fn a_theme_named_slate_comes_in_beside_the_built_in_one() {
+        // Review Focus 3
+        let dir = tempfile::tempdir().unwrap();
+        let mut ui = demo::ui_with(None, prefs_in(dir.path()));
+        let downloads = dir.path().join("downloads");
+        std::fs::create_dir(&downloads).unwrap();
+        let chosen = downloads.join("mine.json");
+        std::fs::write(&chosen, r#"{"name": "Slate", "base": "dark"}"#).unwrap();
+        let imported = Appearance::import(&mut ui, &chosen).unwrap();
+        assert_eq!(imported, Choice::User("slate-theme".into()));
+        assert_eq!(ui.appearance.theme(&imported).unwrap().name(), "Slate");
+        assert_eq!(files_in(&themes_of(dir.path())), ["slate-theme.json"]);
     }
 }

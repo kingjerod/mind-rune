@@ -5,6 +5,7 @@
 //! What this version does not know is kept and written back as it was, and so is a known
 //! field whose value it cannot read, until the app sets that field itself.
 
+mod built_in;
 pub mod color;
 pub mod keys;
 pub mod settings;
@@ -19,8 +20,10 @@ use serde_json::{Map, Value};
 use color::Rgba;
 use keys::Key;
 
+pub use built_in::BuiltIn;
 pub use settings::{
-    MAX_FONT, Mode, Settings, TEXT_SIZE, TEXT_SIZES, file_stem, font_name, held_size, is_file_stem,
+    MAX_FONT, Mode, RESERVED_STEMS, Settings, TEXT_SIZE, TEXT_SIZES, file_stem, font_name,
+    held_size, is_file_stem,
 };
 
 /// The format of the theme files this version writes. It stays 1 for as long as changes only

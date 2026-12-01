@@ -20,8 +20,8 @@ use mr_agent::{
     SessionId, StoredHistory, StoredSession, TaskChange, TaskStatus, TaskStep, ToolCallId,
     ToolDetail, ToolOutcome, TurnSummary, UsageLimits, UserRequest, UserRequestKind,
 };
-use mr_core::theme::Theme;
 use mr_core::theme::keys::Key;
+use mr_core::theme::{BuiltIn, Theme};
 use mr_core::{
     AttachKind, Branch, Chip, ChipState, Effect, FromBackend, GroupId, HistoryState, ItemBody,
     Launch, Leaving, Mark, Phase, Place, Prepared, Problem, Remote, Screen, SessionKey,
@@ -178,6 +178,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("choices", choices),
     ("theme-harbour", theme_harbour),
     ("theme-large", theme_large),
+    ("plain-dark", plain_dark),
 ];
 
 /// Replaces the state with a fresh demo state.
@@ -755,8 +756,8 @@ pub fn fonts() -> Fonts {
 }
 
 /// The theme Harbour of the user's among the themes, in memory and not in use, and the
-/// Appearance screen open on the built-in theme of the side the window shows: the Appearance
-/// window's `appearance` scene, on either window's state.
+/// Appearance screen open on the default built-in theme of the side the window shows: the
+/// Appearance window's `appearance` scene, on either window's state.
 pub(crate) fn shows_built_in<H: Host>(host: &mut H) {
     let theme = Theme::parse(HARBOUR, "harbour").expect("the kept fixture is a theme");
     host.parts().0.themes.push(Stored {
@@ -799,6 +800,13 @@ fn theme_harbour(ui: &mut Ui) {
 fn theme_large(ui: &mut Ui) {
     theme_harbour(ui);
     Appearance::set_text_size(ui, 16.0);
+}
+
+/// The `conversation` scene with plain Dark in use on the dark side in place of Slate, as the
+/// Appearance window's "Use this theme" leaves it. The light side keeps Light.
+fn plain_dark(ui: &mut Ui) {
+    conversation(ui);
+    Appearance::use_theme(ui, &appearance::Choice::BuiltIn(BuiltIn::Dark));
 }
 
 /// A reply, then the program dies.

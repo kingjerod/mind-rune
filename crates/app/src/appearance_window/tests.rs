@@ -6,7 +6,7 @@ use mr_core::ItemBody;
 use mr_core::theme::Theme;
 use mr_core::theme::color::Rgba;
 use mr_core::theme::keys::Key as ThemeKey;
-use mr_core::theme::{Base, Settings};
+use mr_core::theme::{Base, BuiltIn, Settings};
 use rune::{Color, ElementInfo, Env, Family, Key, Runtime, Shell, TextStyle};
 
 use crate::appearance::{Appearance, Choice, Font, SETTINGS_KEY};
@@ -161,7 +161,7 @@ fn the_button_and_ctrl_comma_open_the_window_once() {
     let screen = screen.expect("the screen's state is there");
     assert_eq!(
         screen.selected,
-        Choice::BuiltIn(Base::Dark),
+        Choice::BuiltIn(BuiltIn::Slate),
         "the theme in use"
     );
     let now = pair.main.state.appearance_window.asked();
@@ -564,7 +564,7 @@ fn the_way_back_from_either_window_reaches_both() {
     pair.main(ctrl_shift_0);
     assert_eq!(
         heading(&mut pair),
-        "Colours of Dark",
+        "Colours of Slate",
         "in the window's next frame"
     );
     // From the Appearance window, with another unreadable theme chosen there: the main window
@@ -600,7 +600,7 @@ fn the_way_back_from_either_window_reaches_both() {
     });
     assert_eq!(
         heading(&mut pair),
-        "Colours of Dark",
+        "Colours of Slate",
         "after a second launch"
     );
 }
@@ -641,7 +641,7 @@ fn the_way_back_gets_through_what_lies_over_the_screen() {
     assert!(rt.state.appearance.screen.as_ref().unwrap().delete_ask);
     let woken = rt.state.main.asked().wakes;
     ctrl_shift_0(&mut rt);
-    assert_eq!(selected(&rt), Choice::BuiltIn(Base::Dark));
+    assert_eq!(selected(&rt), Choice::BuiltIn(BuiltIn::Slate));
     assert!(!rt.state.appearance.screen.as_ref().unwrap().delete_ask);
     assert!(
         rt.state.main.asked().wakes > woken,

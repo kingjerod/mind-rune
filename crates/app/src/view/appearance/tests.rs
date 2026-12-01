@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use mr_agent::SessionCommand;
 use mr_core::theme::keys::Key as ThemeKey;
-use mr_core::theme::{Base, Mode, Settings, Theme};
+use mr_core::theme::{Base, BuiltIn, Mode, Settings, Theme};
 use mr_core::{Phase, Screen as AppScreen};
-use rune::{Color, FileDialogKind, Key, Runtime, Shell};
+use rune::{Color, FileDialogKind, Key, Runtime, Shell, WheelEvent};
 
 use super::{PAD, ROOT};
 use crate::appearance::fonts::{self, Fonts};
@@ -175,7 +175,10 @@ fn escape_and_ctrl_comma_close_the_window_and_the_main_window_keeps_its_escape()
     );
     open(&mut pair);
     assert!(pair.window(|rt| shown(rt)));
-    assert_eq!(pair.window(|rt| selected(rt)), Choice::BuiltIn(Base::Dark));
+    assert_eq!(
+        pair.window(|rt| selected(rt)),
+        Choice::BuiltIn(BuiltIn::Slate)
+    );
     // Ctrl+comma in the window closes it too.
     pair.window(|rt| {
         ctrl_comma(rt);
@@ -225,7 +228,7 @@ fn the_mode_switches_the_window_at_once() {
     assert_eq!(main_fill(&mut pair), theme::kit(false).c.bg_deep);
     pair.window(|rt| {
         assert_eq!(rt.state.appearance.settings.mode, Mode::Light);
-        assert_eq!(selected(rt), Choice::BuiltIn(Base::Light));
+        assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Light));
         testkit::step(rt);
         testkit::click(rt, "mr-appearance-mode/segment2");
     });
@@ -244,7 +247,7 @@ fn choosing_a_theme_in_the_list_shows_it_without_using_it() {
     });
     assert_eq!(main_fill(&mut pair), harbour_window());
     pair.window(|rt| {
-        assert!(testkit::has_text(rt, "Showing Harbour. In use: Dark."));
+        assert!(testkit::has_text(rt, "Showing Harbour. In use: Slate."));
         assert_eq!(rt.state.appearance.settings.dark, None);
     });
     close(&mut pair);
@@ -301,16 +304,16 @@ fn clone_rename_and_delete_work_from_their_buttons() {
     );
     assert!(!testkit::drawn(&rt, "mr-theme-delete"));
     click(&mut rt, "mr-theme-clone");
-    assert_eq!(selected(&rt), Choice::User("dark-copy".into()));
-    assert_eq!(texts_of(&rt, "mr-theme-row-dark-copy")[0], "Dark copy");
+    assert_eq!(selected(&rt), Choice::User("slate-copy".into()));
+    assert_eq!(texts_of(&rt, "mr-theme-row-slate-copy")[0], "Slate copy");
     click(&mut rt, "mr-theme-rename");
     assert!(testkit::drawn(&rt, "mr-theme-name"));
     testkit::type_text(&mut rt, "Quay");
     testkit::press(&mut rt, Key::Enter);
     testkit::step(&mut rt);
     assert!(!testkit::drawn(&rt, "mr-theme-name"));
-    assert_eq!(texts_of(&rt, "mr-theme-row-dark-copy")[0], "Quay");
-    let quay = Choice::User("dark-copy".into());
+    assert_eq!(texts_of(&rt, "mr-theme-row-slate-copy")[0], "Quay");
+    let quay = Choice::User("slate-copy".into());
     assert_eq!(rt.state.appearance.theme(&quay).unwrap().name(), "Quay");
     click(&mut rt, "mr-theme-delete");
     assert!(testkit::drawn(&rt, "mr-appearance-delete-dialog"));
@@ -331,8 +334,8 @@ fn clone_rename_and_delete_work_from_their_buttons() {
     click(&mut rt, "mr-appearance-delete-yes");
     assert!(!testkit::drawn(&rt, "mr-appearance-delete-dialog"));
     assert!(rt.state.appearance.theme(&quay).is_none());
-    assert!(!testkit::drawn(&rt, "mr-theme-row-dark-copy"));
-    assert_eq!(selected(&rt), Choice::BuiltIn(Base::Dark));
+    assert!(!testkit::drawn(&rt, "mr-theme-row-slate-copy"));
+    assert_eq!(selected(&rt), Choice::BuiltIn(BuiltIn::Slate));
 }
 
 #[test]
@@ -426,7 +429,7 @@ fn the_way_back_works_with_the_screen_open() {
     pair.main(|rt| {
         ctrl_shift_0(rt);
         assert!(std::ptr::eq(&*worn(rt), theme::kit(true)));
-        assert_eq!(selected(rt), Choice::BuiltIn(Base::Dark));
+        assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Slate));
         assert_eq!(rt.state.appearance.settings.dark, None);
     });
     pair.window(|rt| {
@@ -493,7 +496,7 @@ fn a_second_launch_with_default_theme_brings_an_open_screen_back() {
         pair.window(|rt| {
             redrawn(rt);
             assert!(shown(rt), "the screen stays open ({typing})");
-            assert_eq!(selected(rt), Choice::BuiltIn(Base::Dark), "{typing}");
+            assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Slate), "{typing}");
             let screen = rt.state.appearance.screen.as_ref().unwrap();
             let ended = screen.typing.is_none() && screen.renaming.is_none();
             assert!(ended, "{typing}");
@@ -538,7 +541,7 @@ fn the_shortcut_with_the_screen_open_acts_on_the_theme_chosen() {
         let now = &rt.state.appearance.settings;
         assert_eq!(now.dark.as_deref(), Some("harbour"), "the other side");
         assert_eq!(now.light, None);
-        assert_eq!(selected(rt), Choice::BuiltIn(Base::Light));
+        assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Light));
         let look = rt.state.appearance.look(true);
         assert!(std::ptr::eq(&*look, theme::kit(false)));
         assert_eq!(window_fill(rt), theme::kit(false).c.bg_deep);
@@ -552,7 +555,7 @@ fn the_shortcut_with_the_screen_open_acts_on_the_theme_chosen() {
         let before = rt.state.appearance.settings.clone();
         ctrl_shift_0(rt);
         assert_eq!(rt.state.appearance.settings, before);
-        assert_eq!(selected(rt), Choice::BuiltIn(Base::Light));
+        assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Light));
     });
 }
 
@@ -856,7 +859,11 @@ fn the_launch_option_ends_with_a_choice_and_the_list_still_shows_a_theme() {
     );
     open(&mut pair);
     let worn = pair.window(|rt| selected(rt));
-    assert_eq!(worn, Choice::BuiltIn(Base::Dark), "what the window wears");
+    assert_eq!(
+        worn,
+        Choice::BuiltIn(BuiltIn::Slate),
+        "what the window wears"
+    );
     assert_eq!(main_fill(&mut pair), theme::kit(true).c.bg_deep);
     pair.window(|rt| click(rt, "mr-theme-row-harbour"));
     assert_eq!(
@@ -947,6 +954,93 @@ fn the_pickers_offer_the_themes_of_their_side() {
         Some("harbour")
     );
     assert!(texts_of(&rt, "mr-theme-row-harbour").contains(&"In use".to_owned()));
+}
+
+#[test]
+fn the_theme_list_starts_with_slate_dark_and_light() {
+    let rt = testkit::appearance_window("appearance");
+    let rows: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting)
+        .filter_map(|e| e.key)
+        .filter(|key| key.starts_with("mr-theme-row-"))
+        .collect();
+    assert_eq!(
+        rows[..3],
+        [
+            "mr-theme-row-slate",
+            "mr-theme-row-dark",
+            "mr-theme-row-light"
+        ]
+    );
+    for (row, name) in rows.iter().zip(["Slate", "Dark", "Light"]) {
+        let texts = texts_of(&rt, row);
+        assert_eq!(texts[0], name, "{row}");
+        assert!(texts.contains(&"Built in".to_owned()), "{row}: {texts:?}");
+    }
+    assert_eq!(rows[3..], ["mr-theme-row-harbour"], "then the user's");
+}
+
+#[test]
+fn when_dark_offers_slate_then_dark() {
+    let mut rt = testkit::appearance_window("appearance");
+    click(&mut rt, "mr-appearance-dark-trigger");
+    let offered: Vec<String> = rt
+        .elements()
+        .into_iter()
+        .filter(|e| !e.exiting && e.path.contains("mr-appearance-dark-content/"))
+        .filter_map(|e| e.text)
+        .collect();
+    assert_eq!(offered, ["Slate", "Dark", "Harbour"]);
+    // Plain Dark chosen there is kept as such, and Slate again as nothing.
+    testkit::click_text(&mut rt, "Dark");
+    testkit::step(&mut rt);
+    let dark = rt.state.appearance.settings.dark.clone();
+    assert_eq!(dark.as_deref(), Some("dark"));
+    assert!(texts_of(&rt, "mr-theme-row-dark").contains(&"In use".to_owned()));
+    click(&mut rt, "mr-appearance-dark-trigger");
+    testkit::click_text(&mut rt, "Slate");
+    testkit::step(&mut rt);
+    assert_eq!(rt.state.appearance.settings.dark, None);
+    assert!(texts_of(&rt, "mr-theme-row-slate").contains(&"In use".to_owned()));
+}
+
+#[test]
+fn the_built_in_slate_has_no_rename_or_delete() {
+    let mut rt = testkit::appearance_window("appearance");
+    click(&mut rt, "mr-theme-row-slate");
+    assert_eq!(selected(&rt), Choice::BuiltIn(BuiltIn::Slate));
+    assert!(!testkit::drawn(&rt, "mr-theme-rename"));
+    assert!(!testkit::drawn(&rt, "mr-theme-delete"));
+    assert!(testkit::drawn(&rt, "mr-theme-clone"));
+    assert!(testkit::drawn(&rt, "mr-theme-export"));
+}
+
+#[test]
+fn deleting_the_shown_dark_theme_chooses_slate() {
+    // Review Focus 5
+    let mut rt = testkit::appearance_window("appearance");
+    click(&mut rt, "mr-theme-row-harbour");
+    click(&mut rt, "mr-theme-delete");
+    click(&mut rt, "mr-appearance-delete-yes");
+    let harbour = Choice::User("harbour".into());
+    assert!(rt.state.appearance.theme(&harbour).is_none(), "deleted");
+    let screen = rt.state.appearance.screen.as_ref().unwrap();
+    assert_eq!(screen.selected, Choice::BuiltIn(BuiltIn::Slate));
+}
+
+#[test]
+fn a_built_in_theme_is_exported_under_its_id() {
+    let mut rt = testkit::appearance_window("appearance");
+    for id in ["slate", "dark", "light"] {
+        click(&mut rt, &format!("mr-theme-row-{id}"));
+        click(&mut rt, "mr-theme-export");
+        let (_, options) = rt.file_dialog().expect("the save dialog");
+        assert_eq!(options.file_name, Some(format!("{id}.json")));
+        rt.resolve_file_dialog(None).unwrap();
+        testkit::step(&mut rt);
+    }
 }
 
 /// What the screen, its lists, the font lists, its question and its colour picker show, element
@@ -1128,11 +1222,11 @@ fn a_change_of_mode_that_keeps_the_side_keeps_the_choice() {
         // Light does not.
         testkit::click(rt, "mr-appearance-mode/segment1");
         testkit::step(rt);
-        assert_eq!(selected(rt), Choice::BuiltIn(Base::Light));
+        assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Light));
         // System, on a dark system, shows the dark side again: the theme worn there.
         testkit::click(rt, "mr-appearance-mode/segment0");
         testkit::step(rt);
-        assert_eq!(selected(rt), Choice::BuiltIn(Base::Dark));
+        assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Slate));
     });
 }
 
@@ -1254,6 +1348,22 @@ fn box_text<S: 'static>(rt: &Runtime<S>, key: &str) -> String {
 fn open_list<S: 'static>(rt: &mut Runtime<S>, key: &str) {
     click(rt, &trigger(key));
     assert!(list_open(rt, key), "{key}'s list opens");
+}
+
+/// Turns the wheel over the screen a notch at a time, as a person scrolls to it, until the
+/// element keyed `key` is wholly inside the window, `height` points tall.
+fn scroll_to(rt: &mut Runtime<AppearanceWindow>, key: &str, height: f32) {
+    for _ in 0..20 {
+        let [_, y, _, h] = testkit::rect(rt, key).unwrap_or_else(|| panic!("no {key}"));
+        if y >= 0.0 && y + h <= height {
+            return;
+        }
+        let [x, top, w, tall] = testkit::rect(rt, "mr-appearance-scroll").expect("the screen");
+        rt.wheel_event(WheelEvent::new(0.0, -40.0).at(x + w / 2.0, top + tall / 2.0));
+        testkit::step(rt);
+        testkit::step(rt);
+    }
+    panic!("{key} never came into view");
 }
 
 /// Whether the list of the box keyed `key` is drawn.
@@ -1604,7 +1714,7 @@ fn the_fonts_hold_in_every_theme_and_the_way_back_leaves_them() {
     pair.window(|rt| {
         open_list(rt, TEXT);
         way_back(rt);
-        assert_eq!(selected(rt), Choice::BuiltIn(Base::Light));
+        assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Light));
         assert_eq!(box_text(rt, TEXT), "Noto Sans");
     });
     assert_eq!(main_families(&mut pair), chosen);
@@ -1806,9 +1916,9 @@ fn click_size(rt: &mut Runtime<AppearanceWindow>, size: usize) {
     testkit::click(rt, &format!("mr-text-size/segment{}", size - 12));
 }
 
-/// The look of `size`-point text the built-in theme of `base` gives.
-fn look_at(base: Base, size: f32) -> Arc<theme::Look> {
-    theme::look(base, &mr_core::theme::Resolved::default(), size)
+/// The look of `size`-point text the built-in theme `built_in` gives.
+fn look_at(built_in: BuiltIn, size: f32) -> Arc<theme::Look> {
+    theme::look(built_in.base(), built_in.resolved(), size)
 }
 
 /// The height of the first summary line's words in the conversation: one line of the window's
@@ -1884,7 +1994,7 @@ fn written_size(rt: &Runtime<AppearanceWindow>) -> Option<f32> {
 fn a_size_is_set_kept_and_shown_at_once() {
     let mut pair = testkit::pair("appearance");
     let start = across(&mut pair);
-    let line = |size| look_at(Base::Dark, size).ty.ui.line_height;
+    let line = |size| look_at(BuiltIn::Slate, size).ty.ui.line_height;
     assert_eq!(main_line(&mut pair), line(13.0));
     pair.window(|rt| {
         assert_eq!(written_size(rt), None, "nothing written yet");
@@ -1893,12 +2003,12 @@ fn a_size_is_set_kept_and_shown_at_once() {
         assert_eq!(written_size(rt), Some(16.0), "written");
     });
     // The next frame: the conversation's words are of the type of 16 points.
-    assert_eq!(look_at(Base::Dark, 16.0).ty.ui.size, 16.0);
+    assert_eq!(look_at(BuiltIn::Slate, 16.0).ty.ui.size, 16.0);
     assert_eq!(main_line(&mut pair), line(16.0));
     pair.window(|rt| {
         assert!(Arc::ptr_eq(
             &rt.state.appearance.look(true),
-            &look_at(Base::Dark, 16.0)
+            &look_at(BuiltIn::Slate, 16.0)
         ));
         still(rt, "a click on 16");
     });
@@ -1927,7 +2037,7 @@ fn a_size_is_set_kept_and_shown_at_once() {
 fn the_size_holds_in_every_theme() {
     let mut pair = testkit::pair("appearance");
     pair.window(|rt| click_size(rt, 15));
-    let at_15 = look_at(Base::Dark, 15.0).ty.ui.line_height;
+    let at_15 = look_at(BuiltIn::Slate, 15.0).ty.ui.line_height;
     pair.window(|rt| {
         click(rt, "mr-theme-row-harbour");
         assert_eq!(selected(rt), Choice::User("harbour".into()));
@@ -1939,7 +2049,7 @@ fn the_size_holds_in_every_theme() {
         click(rt, "mr-theme-row-light");
         let look = rt.state.appearance.look(true);
         assert!(
-            Arc::ptr_eq(&look, &look_at(Base::Light, 15.0)),
+            Arc::ptr_eq(&look, &look_at(BuiltIn::Light, 15.0)),
             "light, at 15"
         );
         assert!(
@@ -1951,10 +2061,10 @@ fn the_size_holds_in_every_theme() {
     // The way back names themes only: it goes back from the light theme chosen.
     pair.main(|rt| {
         ctrl_shift_0(rt);
-        assert_eq!(selected(rt), Choice::BuiltIn(Base::Light));
+        assert_eq!(selected(rt), Choice::BuiltIn(BuiltIn::Light));
         assert!(Arc::ptr_eq(
             &rt.state.appearance.look(true),
-            &look_at(Base::Light, 15.0)
+            &look_at(BuiltIn::Light, 15.0)
         ));
         assert_eq!(rt.state.appearance.settings.text_size, 15.0);
     });
@@ -1974,7 +2084,7 @@ fn the_size_holds_in_every_theme() {
     assert_eq!(window_fill(&rt), theme::kit(true).c.bg_deep, "built in");
     assert!(Arc::ptr_eq(
         &rt.state.appearance.look(true),
-        &look_at(Base::Dark, 15.0)
+        &look_at(BuiltIn::Slate, 15.0)
     ));
     assert_eq!(rt.state.appearance.settings.text_size, 15.0);
 }
@@ -2155,6 +2265,7 @@ fn a_font_list_lies_inside_its_popover_at_every_width() {
         (640.0, 900.0),
     ] {
         let mut rt = testkit::appearance_window_sized("appearance", size);
+        scroll_to(&mut rt, &trigger(CODE), size.1);
         open_list(&mut rt, CODE);
         let [x, _, w, _] = testkit::rect(&rt, "mr-font-code-content").expect("the popover");
         let box_width = testkit::rect(&rt, "mr-font-code-trigger").expect("the box")[2];

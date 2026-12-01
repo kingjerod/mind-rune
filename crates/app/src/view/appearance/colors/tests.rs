@@ -1,14 +1,16 @@
 //! The tests of the colour rows.
 
+use std::sync::Arc;
+
 use mr_core::ItemBody;
-use mr_core::theme::Theme;
 use mr_core::theme::color::Rgba;
 use mr_core::theme::keys::{Group, Key as ThemeKey};
+use mr_core::theme::{Base, Resolved, Theme};
 use rune::{Color, Key, Runtime};
 
 use super::super::tests::{TALL, click, close, dark_named, open, selected, still, texts_of};
 use crate::appearance::{Appearance, Choice, Stored};
-use crate::appearance_window::AppearanceWindow;
+use crate::appearance_window::{self, AppearanceWindow};
 use crate::glue::{self, Ui};
 use crate::testkit::{self, Pair};
 use crate::{testkit::pair_sized, theme};
@@ -134,7 +136,9 @@ fn a_row_shows_what_is_drawn_set_or_not() {
     let ready = ThemeKey::StatusReadyBackground;
     assert_eq!(text_of(&rt, &hex(ready)), "#2f6fdb");
     assert!(testkit::drawn(&rt, "mr-color-status.readyBackground-reset"));
-    let border = theme::drawn(theme::kit(true), ThemeKey::Border).to_hex();
+    // Harbour leaves the border out: plain Dark's, which a dark theme starts from.
+    let plain = theme::look(Base::Dark, &Resolved::default(), 13.0);
+    let border = theme::drawn(&plain, ThemeKey::Border).to_hex();
     assert_eq!(text_of(&rt, &hex(ThemeKey::Border)), border);
     assert!(!testkit::drawn(&rt, "mr-color-border-reset"));
     // The swatch is filled with it.
@@ -311,11 +315,9 @@ fn reset_takes_the_key_out_of_the_theme() {
         still(rt, "Reset");
         assert_eq!(set_for(rt, ThemeKey::StatusReadyBackground), None);
     });
-    assert_eq!(
-        bar(&mut pair),
-        theme::kit(true).ready.fill,
-        "the built-in green"
-    );
+    // Plain Dark's, which a dark theme's keys left out take their colours from.
+    let plain = theme::look(Base::Dark, &Resolved::default(), 13.0);
+    assert_eq!(bar(&mut pair), plain.ready.fill, "the built-in green");
     pair.window(|rt| {
         let reset = testkit::drawn(rt, "mr-color-status.readyBackground-reset");
         assert!(!reset);
@@ -346,10 +348,17 @@ fn a_built_in_theme_shows_its_colours_and_cannot_be_changed() {
     let mut rt = window("appearance");
     assert!(testkit::has_text(
         &rt,
+        "Slate is built in. Clone it to change its colours."
+    ));
+    // Plain Dark, whose user's messages the kit makes see-through.
+    click(&mut rt, "mr-theme-row-dark");
+    assert!(testkit::has_text(
+        &rt,
         "Dark is built in. Clone it to change its colours."
     ));
+    let plain = theme::look(Base::Dark, &Resolved::default(), 13.0);
     let window = ThemeKey::WindowBackground;
-    let shown = theme::drawn(theme::kit(true), window).to_hex();
+    let shown = theme::drawn(&plain, window).to_hex();
     assert_eq!(text_of(&rt, &hex(window)), shown);
     testkit::click(&mut rt, &hex(window));
     select_all(&mut rt);
@@ -357,10 +366,7 @@ fn a_built_in_theme_shows_its_colours_and_cannot_be_changed() {
     testkit::press(&mut rt, Key::Enter);
     testkit::step(&mut rt);
     assert_eq!(text_of(&rt, &hex(window)), shown);
-    assert!(std::ptr::eq(
-        &*rt.state.appearance.look(true),
-        theme::kit(true)
-    ));
+    assert!(Arc::ptr_eq(&rt.state.appearance.look(true), &plain));
     let resets = rt.elements().into_iter().filter(|e| {
         !e.exiting
             && e.key
@@ -416,8 +422,9 @@ fn writing_too_close_to_its_ground_is_marked() {
             e.path.contains("/mr-color-foreground/") && e.text.as_deref() == Some("Hard to read")
         })
         .expect("the mark");
-    let look = rt.state.appearance.look(true);
-    assert_eq!(mark.text_color, Some(look.c.warning.fg));
+    // Drawn in the window's own look, as the rest of the row is.
+    let own = appearance_window::own_look(true);
+    assert_eq!(mark.text_color, Some(own.c.warning.fg));
     assert_eq!(mark.fill, Color::TRANSPARENT, "no ground of its own");
 }
 

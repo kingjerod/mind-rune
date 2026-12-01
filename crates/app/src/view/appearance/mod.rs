@@ -16,7 +16,7 @@ mod picker;
 
 use std::collections::HashMap;
 
-use mr_core::theme::{Base, Mode};
+use mr_core::theme::{Base, BuiltIn, Mode};
 use rune::{
     Cx, El, FileDialogOptions, FileDialogResult, Key, KeyEvent, ScrollSpec, Spring, TextEdit,
     Transition, Tx, col, el, row, text, text_input,
@@ -381,8 +381,8 @@ fn pick_mode(window: &mut AppearanceWindow, tx: &mut Tx, mode: Mode) {
 }
 
 /// "When light" or "When dark", by `base`: the picker of the theme in use on that side, of the
-/// built-in theme of that side and the user's themes of that base, `control` wide. Its list
-/// goes into `lists`.
+/// built-in themes of that base (Slate then Dark, or Light) and the user's themes of that base,
+/// `control` wide. Its list goes into `lists`.
 fn side(
     appearance: &Appearance,
     screen: &Screen,
@@ -396,7 +396,11 @@ fn side(
         Base::Light => ("When light", "mr-appearance-light"),
         Base::Dark => ("When dark", "mr-appearance-dark"),
     };
-    let mut offered = vec![(Choice::BuiltIn(base), built_in_name(base).to_owned())];
+    let mut offered: Vec<(Choice, String)> = BuiltIn::ALL
+        .into_iter()
+        .filter(|built_in| built_in.base() == base)
+        .map(|built_in| (Choice::BuiltIn(built_in), built_in.name().to_owned()))
+        .collect();
     for stored in &appearance.themes {
         if stored.theme.base() == base {
             offered.push((Choice::User(stored.stem.clone()), names.label(stored)));
@@ -453,11 +457,11 @@ fn themes(appearance: &Appearance, screen: &Screen, names: &Names, kit: &Kit) ->
     let c = &kit.c;
     let used = [appearance.in_use(true), appearance.in_use(false)];
     let mut list = col().key("mr-appearance-themes").w_full().gap(2.0);
-    for base in [Base::Dark, Base::Light] {
-        let choice = Choice::BuiltIn(base);
+    for built_in in BuiltIn::ALL {
+        let choice = Choice::BuiltIn(built_in);
         let row = Row {
-            key: format!("mr-theme-row-{}", built_in_id(base)),
-            name: built_in_name(base),
+            key: format!("mr-theme-row-{}", built_in.id()),
+            name: built_in.name(),
             quiet: vec!["Built in".to_owned()],
             in_use: used.contains(&choice),
             choice,
@@ -788,8 +792,9 @@ fn cancel_delete(window: &mut AppearanceWindow) {
     }
 }
 
-/// "Delete" in the question: the chosen theme goes, its file with it, and the built-in theme of
-/// its base is chosen. When its file cannot be removed it stays chosen, and the line says why.
+/// "Delete" in the question: the chosen theme goes, its file with it, and the default built-in
+/// theme of its base is chosen, Slate for a dark one. When its file cannot be removed it stays
+/// chosen, and the line says why.
 fn delete_chosen(window: &mut AppearanceWindow, tx: &mut Tx) {
     cancel_delete(window);
     begin(window, tx);
@@ -802,7 +807,7 @@ fn delete_chosen(window: &mut AppearanceWindow, tx: &mut Tx) {
     let base = window.appearance.base_of(&choice);
     Appearance::delete(window, stem);
     if window.appearance.theme(&choice).is_none() {
-        choose_quietly(window, tx, Choice::BuiltIn(base));
+        choose_quietly(window, tx, Choice::BuiltIn(BuiltIn::default_for(base)));
     }
 }
 
@@ -841,14 +846,15 @@ fn import(window: &mut AppearanceWindow, tx: &mut Tx) {
 }
 
 /// "Export": the desktop's file dialog, for where to write the chosen theme, named for its file
-/// (`dark.json` and `light.json` for the built-in ones). When it cannot be, the line says why.
+/// (`slate.json`, `dark.json` and `light.json` for the built-in ones). When it cannot be, the
+/// line says why.
 fn export(window: &mut AppearanceWindow, tx: &mut Tx) {
     begin(window, tx);
     let Some(of) = chosen(window) else {
         return;
     };
     let stem = match &of {
-        Choice::BuiltIn(base) => built_in_id(*base),
+        Choice::BuiltIn(built_in) => built_in.id(),
         Choice::User(stem) => stem,
     };
     let options = FileDialogOptions {
@@ -1069,25 +1075,10 @@ fn choose_font(window: &mut AppearanceWindow, font: Font, name: Option<String>, 
 /// The name of the theme `choice` names, as the screen shows it.
 fn name_of(appearance: &Appearance, choice: &Choice) -> String {
     match choice {
-        Choice::BuiltIn(base) => built_in_name(*base).to_owned(),
+        Choice::BuiltIn(built_in) => built_in.name().to_owned(),
         Choice::User(stem) => appearance
             .theme(choice)
             .map_or_else(|| stem.clone(), |theme| theme.name().to_owned()),
-    }
-}
-
-fn built_in_name(base: Base) -> &'static str {
-    match base {
-        Base::Dark => "Dark",
-        Base::Light => "Light",
-    }
-}
-
-/// What names a built-in theme in a key and a file's name.
-fn built_in_id(base: Base) -> &'static str {
-    match base {
-        Base::Dark => "dark",
-        Base::Light => "light",
     }
 }
 
@@ -1098,8 +1089,11 @@ struct Names(HashMap<String, usize>);
 impl Names {
     fn of(appearance: &Appearance) -> Names {
         let mut counts = HashMap::new();
+        let built_in = BuiltIn::ALL
+            .into_iter()
+            .map(|built_in| -> &str { built_in.name() });
         let users = appearance.themes.iter().map(|stored| stored.theme.name());
-        for name in ["Dark", "Light"].into_iter().chain(users) {
+        for name in built_in.chain(users) {
             *counts.entry(name.to_lowercase()).or_insert(0) += 1;
         }
         Names(counts)

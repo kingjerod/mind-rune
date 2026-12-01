@@ -1,8 +1,8 @@
-//! A resolved theme laid over the built-in look of its base: where each key's colour lands.
+//! A resolved theme laid over the plain look of its base: where each key's colour lands.
 //!
-//! A key the theme leaves out leaves what it colours as the built-in look has it. The look's
-//! own colours, the pairs, the code's colours and the token colours start from the built-in
-//! kit, never from the themed one, so a key changes only what follows it.
+//! A key the theme leaves out leaves what it colours as the plain look has it. The look's own
+//! colours, the pairs, the code's colours and the token colours start from the plain kit, never
+//! from the themed one, so a key changes only what follows it.
 
 use std::sync::OnceLock;
 
@@ -228,19 +228,19 @@ fn markdown_fonts(ty: &Type, text_size: f32) -> MarkdownFonts {
     }
 }
 
-/// The look of `resolved` over the built-in look of `base`, with a number of its own, for text
-/// of `text_size` points.
+/// The look of `resolved` over the plain look of `base`, with a number of its own, for text of
+/// `text_size` points.
 pub(super) fn themed(base: Base, resolved: &Resolved, text_size: f32) -> Look {
     over(built_in(base), resolved, text_size)
 }
 
-/// The built-in look of `base` at 13 points with every text style, its kit's, its Markdown's,
-/// naming the bundled fonts ([`bundled_font`]), with a number of its own: the fonts chosen in
-/// the settings do not reach what is drawn in it.
-pub(super) fn bundled(base: Base) -> Look {
+/// The look of `resolved` over the plain look of `base` at 13 points with every text style, its
+/// kit's, its Markdown's, naming the bundled fonts ([`bundled_font`]), with a number of its own:
+/// the fonts chosen in the settings do not reach what is drawn in it.
+pub(super) fn bundled(base: Base, resolved: &Resolved) -> Look {
     let mut kit = built_in(base);
     kit.ty = bundled_type(kit.ty);
-    over(kit, &Resolved::default(), KIT_SIZE)
+    over(kit, resolved, KIT_SIZE)
 }
 
 /// The look of `resolved` over `built_in`, the kit of a built-in look, for text of `text_size`
@@ -426,7 +426,7 @@ mod tests {
     use mr_agent::{
         RequestId, SessionEvent, ToolCallId, ToolDetail, ToolOutcome, UserRequest, UserRequestKind,
     };
-    use mr_core::theme::Theme;
+    use mr_core::theme::{BuiltIn, Theme};
     use mr_core::{ItemBody, ItemId, SessionKey};
     use rune::{Family, Runtime};
 
@@ -439,17 +439,25 @@ mod tests {
 
     #[test]
     fn an_empty_theme_is_the_built_in_look() {
-        for base in [Base::Dark, Base::Light] {
-            assert!(std::ptr::eq(
-                &*look(base, &Resolved::default(), 13.0),
-                kit(base == Base::Dark)
-            ));
+        // An empty theme is plain Dark or Light, the built-in themes that set no colour; the
+        // kit of each setting is the look of its default built-in theme.
+        for built_in in BuiltIn::ALL {
+            let base = built_in.base();
+            let own = look(base, built_in.resolved(), 13.0);
+            if built_in != BuiltIn::Slate {
+                assert!(Arc::ptr_eq(&look(base, &Resolved::default(), 13.0), &own));
+            }
+            if built_in == BuiltIn::default_for(base) {
+                assert!(std::ptr::eq(&*own, kit(base == Base::Dark)), "{built_in:?}");
+            }
         }
     }
 
     #[test]
     fn every_key_changes_what_is_drawn_for_it_and_nothing_it_does_not_feed() {
         let magenta = Rgba([0xff, 0x00, 0xff, 0xff]);
+        // Plain Dark, which a dark theme's keys left out take their colours from.
+        let plain = look(Base::Dark, &Resolved::default(), 13.0);
         for &key in Key::ALL {
             let mut theme = Theme::new("One", Base::Dark);
             theme.set(key, Some(magenta));
@@ -460,7 +468,7 @@ mod tests {
                 if !follows {
                     assert_eq!(
                         drawn(&look, other),
-                        drawn(kit(true), other),
+                        drawn(&plain, other),
                         "{} moved {}",
                         key.id(),
                         other.id()
@@ -614,7 +622,7 @@ mod tests {
                 assert_eq!(drawn(&own, key), drawn(built_in, key), "{}", key.id());
             }
             assert_eq!(own.c.layer_01, built_in.c.layer_01);
-            assert_eq!(own.focus, None);
+            assert_eq!(own.focus, built_in.focus);
             assert_eq!(scale(&own), 1.0);
         }
         // A style that names a font keeps it.
@@ -678,7 +686,7 @@ mod tests {
     }
 
     /// Makes `theme` the dark side's theme in use, kept among the user's themes under its name
-    /// in lower case; with none, the built-in Dark.
+    /// in lower case; with none, the built-in Slate.
     fn wear(ui: &mut Ui, theme: Option<Theme>) {
         let appearance = &mut ui.appearance;
         appearance.settings.dark = theme.as_ref().map(|theme| theme.name().to_lowercase());
@@ -775,7 +783,11 @@ mod tests {
     fn a_theme_reaches_what_the_app_draws_itself() {
         let (mut rt, key, message, reply) = window();
         let user = format!("mr-user-{}", message.0);
-        assert_eq!(fill(&rt, key, &user), kit(true).c.layer_02, "built-in");
+        assert_eq!(
+            fill(&rt, key, &user),
+            kit(true).user_message.fill,
+            "built-in"
+        );
         rt.update(|ui, _tx| wear(ui, Some(harbour())));
         settle(&mut rt);
         assert_eq!(fill(&rt, key, &user), harbours(Key::UserMessageBackground));
@@ -809,7 +821,7 @@ mod tests {
         let looks = [
             (Some(harbour()), harbours(Key::UserMessageBackground)),
             (Some(paper), color(cream)),
-            (None, kit(true).c.layer_02),
+            (None, kit(true).user_message.fill),
         ];
         for (chosen, bubble) in looks {
             rt.update(|ui, _tx| wear(ui, chosen));

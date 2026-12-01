@@ -107,7 +107,8 @@ pub fn rows(window: &AppearanceWindow, looks: Looks) -> El {
 /// written on, then for a key `theme` sets "Reset", its swatch, which opens the colour picker,
 /// `picking` while it is open, and its colour as text, or the field it is typed in while
 /// `typed`. Without a theme, a built-in one's, nothing changes. The row is drawn in the
-/// window's own look; the swatch, the colour's value and "Hard to read" are the chosen theme's.
+/// window's own look, "Hard to read" with it; the swatch, the colour's value and whether
+/// "Hard to read" shows are the chosen theme's.
 fn color_row(
     key: Key,
     theme: Option<&Theme>,

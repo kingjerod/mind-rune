@@ -1,9 +1,9 @@
-//! Colours and sizes. The built-in theme is the kit's neutral one, following the system's
-//! light or dark setting; the only colours named here are the black of the two scrims, the grey
-//! of a neutral button in either setting and the icon's green and orange, with what is written
-//! on them. The window reads them from a [`Look`]: the kit, with the colours the app draws
-//! itself beside it. A theme's colours are laid over the built-in look of its base
-//! ([`look`]).
+//! Colours and sizes. The plain look of each base is the kit's neutral one, following the
+//! system's light or dark setting; the only colours named here are the black of the two scrims,
+//! the grey of a neutral button in either setting and the icon's green and orange, with what is
+//! written on them. The window reads them from a [`Look`]: the kit, with the colours the app
+//! draws itself beside it. A theme's colours, a built-in one's such as Slate's or a user's, are
+//! laid over the plain look of its base ([`look`]).
 
 mod apply;
 
@@ -14,7 +14,7 @@ use std::ops::Deref;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
-use mr_core::theme::{Base, Resolved, held_size};
+use mr_core::theme::{Base, BuiltIn, Resolved, held_size};
 use mr_core::{Level, Mark};
 use rune::{Color, oklch};
 use rune_kit::{Kit, MarkdownStyle};
@@ -107,28 +107,34 @@ pub struct Dots {
     pub needs_input: [u8; 3],
 }
 
-/// The built-in look for this setting: the look of no theme over its base, at the text size
-/// the window has while none is chosen. It is kept for the rest of the run.
+/// The built-in look for this setting: the look of the setting's default built-in theme,
+/// Slate when dark and Light when light, at the text size the window has while none is chosen.
+/// It is kept for the rest of the run.
 pub fn kit(dark: bool) -> &'static Look {
     static DARK: OnceLock<Arc<Look>> = OnceLock::new();
     static LIGHT: OnceLock<Arc<Look>> = OnceLock::new();
-    let (cell, base) = if dark {
-        (&DARK, Base::Dark)
-    } else {
-        (&LIGHT, Base::Light)
-    };
-    cell.get_or_init(|| look(base, &Resolved::default(), TEXT_SIZE))
+    let cell = if dark { &DARK } else { &LIGHT };
+    cell.get_or_init(|| {
+        let built_in = default_for(dark);
+        look(built_in.base(), built_in.resolved(), TEXT_SIZE)
+    })
 }
 
 /// The built-in look for this setting at 13 points, every text style of it naming the bundled
 /// fonts ([`bundled_font`]): the colours and the sizes of [`kit`], in fonts the settings do not
 /// reach. A new one each call, with a number of its own.
 pub fn bundled(dark: bool) -> Look {
-    apply::bundled(if dark { Base::Dark } else { Base::Light })
+    let built_in = default_for(dark);
+    apply::bundled(built_in.base(), built_in.resolved())
 }
 
-/// A look in the map of those made: a built-in one, kept for the rest of the run, or a themed
-/// one, kept while something wears it.
+/// The default built-in theme of the dark setting, or the light one.
+fn default_for(dark: bool) -> BuiltIn {
+    BuiltIn::default_for(if dark { Base::Dark } else { Base::Light })
+}
+
+/// A look in the map of those made: a built-in theme's, kept for the rest of the run, or a
+/// user's theme's, kept while something wears it.
 enum Made {
     BuiltIn(Arc<Look>),
     Themed(Weak<Look>),
@@ -150,10 +156,10 @@ type Looks = HashMap<(Base, Resolved, u32), Made>;
 /// The built-in looks, and the themed ones that may still be worn ([`look`]).
 static LOOKS: LazyLock<Mutex<Looks>> = LazyLock::new(Mutex::default);
 
-/// The look of `resolved` over the built-in look of `base`, with text of `text_size` points.
+/// The look of `resolved` over the plain look of `base`, with text of `text_size` points.
 /// Equal arguments give the same look for as long as something wears it; one nothing wears is
-/// freed, and the next call for it makes another. The built-in looks, those of no theme at
-/// each size the settings hold, are kept for the rest of the run.
+/// freed, and the next call for it makes another. The looks of the built-in themes (Slate, Dark
+/// and Light over their bases) at each size the settings hold are kept for the rest of the run.
 pub fn look(base: Base, resolved: &Resolved, text_size: f32) -> Arc<Look> {
     #[cfg(test)]
     counted::asked();
@@ -169,7 +175,10 @@ pub fn look(base: Base, resolved: &Resolved, text_size: f32) -> Arc<Look> {
         Made::Themed(look) => look.strong_count() > 0,
     });
     let made = Arc::new(apply::themed(base, resolved, text_size));
-    let built_in = *resolved == Resolved::default() && held_size(f64::from(text_size)) == text_size;
+    let built_in = BuiltIn::ALL
+        .into_iter()
+        .any(|built_in| built_in.base() == base && built_in.resolved() == resolved)
+        && held_size(f64::from(text_size)) == text_size;
     let entry = if built_in {
         Made::BuiltIn(Arc::clone(&made))
     } else {
@@ -260,7 +269,7 @@ fn next_id() -> u64 {
     NEXT.fetch_add(1, Ordering::Relaxed)
 }
 
-/// The kit of the built-in look of `base`: the kit's neutral theme. In the dark setting the
+/// The kit of the plain look of `base`: the kit's neutral theme. In the dark setting the
 /// scrim under a dialog is stronger than the kit's own: black at 30% hardly shows on a dark
 /// window, and the dialog's edge was hard to find. A neutral button is a grey that stands apart
 /// from a card in either setting ([`DARK_BUTTON`], [`LIGHT_BUTTON`]), in the kit's hue.
@@ -356,9 +365,9 @@ fn bytes(color: Color) -> [u8; 3] {
 mod tests {
     use std::sync::Arc;
 
-    use mr_core::theme::Theme;
     use mr_core::theme::color::Rgba;
     use mr_core::theme::keys::Key;
+    use mr_core::theme::{BuiltIn, Theme};
 
     use super::*;
 
@@ -473,7 +482,9 @@ mod tests {
 
     #[test]
     fn a_look_carries_the_pairs_and_the_dots() {
-        let look = kit(true);
+        // Plain Dark, which keeps the icon's own green and orange.
+        let plain = look(Base::Dark, &Resolved::default(), TEXT_SIZE);
+        let look = &*plain;
         assert_eq!(pair_of(look, Mark::Finished), Some(look.ready));
         assert_eq!(pair_of(look, Mark::NeedsYou), Some(look.needs_input));
         assert_eq!(pair_of(look, Mark::Working), None);
@@ -534,7 +545,7 @@ mod tests {
         assert!(std::ptr::eq(kit(true), dark) && std::ptr::eq(kit(false), light));
         assert_eq!((kit(true).id, kit(false).id), ids);
         assert!(std::ptr::eq(
-            &*look(Base::Dark, &Resolved::default(), 13.0),
+            &*look(Base::Dark, BuiltIn::Slate.resolved(), 13.0),
             dark
         ));
         // At another size too, though nothing held it.
@@ -542,11 +553,29 @@ mod tests {
     }
 
     #[test]
+    fn the_dark_built_in_look_is_slates() {
+        let slate = Rgba::parse("#1a212c").unwrap();
+        assert_eq!(drawn(kit(true), Key::WindowBackground), slate);
+        assert_eq!(drawn(&bundled(true), Key::WindowBackground), slate);
+        let slates = look(Base::Dark, BuiltIn::Slate.resolved(), TEXT_SIZE);
+        assert!(std::ptr::eq(kit(true), &*slates));
+        let light = look(Base::Light, &Resolved::default(), TEXT_SIZE);
+        assert!(std::ptr::eq(kit(false), &*light), "Light as it was");
+        assert_eq!(
+            drawn(&bundled(false), Key::WindowBackground),
+            drawn(kit(false), Key::WindowBackground)
+        );
+    }
+
+    #[test]
     fn only_ready_and_needs_input_have_a_pair() {
-        let look = kit(true);
-        assert_eq!(pair_of(look, Mark::Finished), Some(ready()));
-        assert_eq!(pair_of(look, Mark::NeedsYou), Some(needs_input()));
-        assert_eq!(pair_of(look, Mark::Working), None);
-        assert_eq!(pair_of(look, Mark::None), None);
+        // Plain Dark and Light, which keep the icon's own green and orange.
+        let plain = look(Base::Dark, &Resolved::default(), TEXT_SIZE);
+        for look in [&*plain, kit(false)] {
+            assert_eq!(pair_of(look, Mark::Finished), Some(ready()));
+            assert_eq!(pair_of(look, Mark::NeedsYou), Some(needs_input()));
+            assert_eq!(pair_of(look, Mark::Working), None);
+            assert_eq!(pair_of(look, Mark::None), None);
+        }
     }
 }

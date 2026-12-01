@@ -5,10 +5,23 @@ you if you make themes, or if you build a site where people share them. It says 
 file may hold, what each colour paints, and what the app does with a file it is given.
 
 Themes are chosen and changed in the Appearance window, a window of its own beside the main
-one. That window always keeps the built-in colours, fonts and size, so no theme can make it
-hard to read.
+one. That window always keeps the built-in look of the side, Slate when dark and Light when
+light, with the built-in fonts and size, so no theme can make it hard to read.
 
 A JSON Schema of the format is kept beside this page: [`theme.schema.json`](theme.schema.json).
+
+## The built-in themes
+
+The app comes with three themes. They are listed first, marked "Built in", and cannot be
+renamed, deleted or have their colours changed.
+
+- **Slate**: a soft blue-grey, the theme worn when dark until you choose another.
+- **Dark**: the plain dark grey. It can be chosen for the dark side.
+- **Light**: the theme worn when light until you choose another.
+
+To make a theme from Slate's colours, clone Slate in the Appearance window: the clone holds
+every colour of Slate's, on the dark base. Slate sets every colour but the typed text, which
+follows Text, so a changed Text in the clone changes the typed text too.
 
 ## A theme file
 
@@ -48,15 +61,16 @@ The file is one JSON object. Every field may be left out. The fields are:
   characters in the same way. An author that is not text, or is empty once cleaned, is not
   shown, and is written back as it was.
 - `base`: `"dark"` or `"light"`. This is the built-in theme that gives every colour the file
-  leaves out. It also decides on which side the theme is offered: a theme on the dark base can
-  be the theme worn when dark, and one on the light base the theme worn when light. A file
-  without a `base`, or with any other value, is on the light base when its `window.background`
-  is pale, and on the dark base otherwise. Pale means a relative luminance above 0.179, the
-  point where black writing reads better on it than white. Any other value is written back as
-  it was, since a later version may know it, until the window colour is changed or taken out in
-  the Appearance window: then the app writes the base the theme has had since it was read,
-  `"dark"` or `"light"`, so the theme stays on its side. A file with no `base` at all has the
-  base worked out so written into it.
+  leaves out: plain Dark or Light. Slate is not a base, so a key left out of a file on the dark
+  base takes plain Dark's colour, not Slate's. The base also decides on which side the theme
+  is offered: a theme on the dark base can be the theme worn when dark, and one on the light
+  base the theme worn when light. A file without a `base`, or with any other value, is on the
+  light base when its `window.background` is pale, and on the dark base otherwise. Pale means
+  a relative luminance above 0.179, the point where black writing reads better on it than
+  white. Any other value is written back as it was, since a later version may know it, until
+  the window colour is changed or taken out in the Appearance window: then the app writes the
+  base the theme has had since it was read, `"dark"` or `"light"`, so the theme stays on its
+  side. A file with no `base` at all has the base worked out so written into it.
 - `colors`: the colours, each under its key from the table below. Anything that is not an
   object here counts as no colours, and is written back as it was until a colour is set on the
   Appearance window. Then the app writes an object that holds that colour: the value that was
@@ -96,7 +110,8 @@ which is also the order the app writes them in. "Shown as" is the row's name in 
 The last column says what a key takes when the file leaves it out. "The built-in theme" means
 the colour of the file's base in the version of the app in use. "Follows" means: when the file
 sets the other key, or a key that one follows, this key takes that colour too. When the file
-sets none of them, the key has the built-in theme's colour.
+sets none of them, the key has the built-in theme's colour. For a file on the dark base that is
+plain Dark's colour, not Slate's.
 
 | Key | Shown as | What it colours | When left out |
 |---|---|---|---|
@@ -156,9 +171,10 @@ sets one of those colours changes all of them. What you will see change:
 
 Tooltips are not part of a theme: they keep the toolkit's own light or dark grey.
 
-No key paints the Appearance window: it keeps the built-in colours of the system's side, light
-or dark, whatever theme is chosen. In it, only the swatches, the colour values beside them, the
-colour the picker shows and whether a row says "Hard to read" come from the theme chosen there.
+No key paints the Appearance window: it keeps the built-in colours of the system's side,
+Slate's when dark and Light's when light, whatever theme is chosen. In it, only the swatches,
+the colour values beside them, the colour the picker shows and whether a row says "Hard to
+read" come from the theme chosen there.
 
 Some colours are not keys. The wash under the pointer, pressed states, shadows and a few of the
 quietest greys are worked out by the app from its built-in theme. A later version may make keys
@@ -242,7 +258,8 @@ next time you open the window. A file is read only when:
 
 - its name is `{name}.json`, where `{name}` is 1 to 40 characters of `a` to `z`, `0` to `9`
   and `-` (so `harbour.json` and `sea-glass-2.json`, but not `Harbour.json` or `sea glass.json`);
-- its name is not `dark.json` or `light.json`, which belong to the built-in themes;
+- its name is not `slate.json`, `dark.json` or `light.json`, which belong to the built-in
+  themes;
 - it is a file, or a link to one, of at most 256 KB.
 
 Anything else in the folder is left alone. A file in the folder that the app cannot read as a
@@ -259,18 +276,20 @@ the file, not the file's own name.
 **Import**, under the list of themes, asks for a file and reads it by the rules above. If it is
 a theme, the app writes a copy into the themes folder, with a file name made from the theme's
 name: lower case, every run of other characters made one `-`, cut to 40 characters, `theme`
-when nothing is left, and `-theme` after a name that comes out as `dark` or `light`. A name
-that is taken gets `-2`, `-3` and so on after it. Nothing in the folder is written over, and the file
-you chose is not touched. A file without a `name`, or with one that is not text or is empty,
-takes the name of the file it came from, or, when that has nothing plain in it either, the name
-of its new file without `.json` (such as `theme`). The copy holds the name shown as its `name`,
-so the theme keeps it.
+when nothing is left, and `-theme` after a name that comes out as `slate`, `dark` or `light`.
+A name that is taken gets `-2`, `-3` and so on after it. Nothing in the folder is written over,
+and the file you chose is not touched. A file without a `name`, or with one that is not text
+or is empty, takes the name of the file it came from, or, when that has nothing plain in it
+either, the name of its new file without `.json` (such as `theme`). The copy holds the name
+shown as its `name`, so the theme keeps it.
 
 **Export** asks where to save the chosen theme and writes it there as the app would write its
 file now: the same shape as above, the name cleaned, a `base` added when the file had none,
 changes not yet saved included, only the colours the theme sets, and every field or key the
-app does not know, and every value it cannot read, kept as it was. It works for the built-in themes too: their file names a
-base and sets no colour. A theme cannot be saved inside Claude Code's own folder.
+app does not know, and every value it cannot read, kept as it was. It works for the built-in
+themes too, as a file named after the theme, such as `slate.json`. Dark's and Light's name a
+base and set no colour; Slate's names the dark base and sets every colour but the typed text,
+which follows Text. A theme cannot be saved inside Claude Code's own folder.
 
 The app writes a file as pretty JSON with two spaces. The known fields come first, in the
 order of the example. In `colors`, the known keys come in the order of the table, then the
@@ -288,18 +307,19 @@ kept and ignored, as any unknown field is.
 ## If a theme cannot be read on screen
 
 The Appearance window can always be read, whatever theme is chosen. Two ways bring the main
-window back to the built-in themes:
+window back to the default built-in themes, Slate when dark and Light when light:
 
 - **Ctrl+Shift+0**, in either window, puts the side the main window shows now back on its
-  built-in theme, and keeps that in the settings. With the Appearance window open, it acts on
-  the theme chosen there: the list chooses the built-in theme of that theme's base, and the
+  default built-in theme, and keeps that in the settings. With the Appearance window open, it
+  acts on the theme chosen there: the list chooses the default built-in theme of that theme's
+  base, Slate for a dark theme (plain Dark included) and Light for a light one, and the
   setting of that base's side is cleared only when it names the theme chosen. No other side's
   setting is touched. A colour being typed is put back as it was, and a name being typed is
   dropped.
-- Starting the app with **`--default-theme`** wears the built-in themes for that run. The
+- Starting the app with **`--default-theme`** wears Slate and Light for that run. The
   settings and the theme files are not changed. When MindRune is already running, the running
   app does the same for the rest of its run, and an open Appearance window chooses the
-  built-in theme of the chosen theme's base, as Ctrl+Shift+0 does, without touching the
-  settings.
+  default built-in theme of the chosen theme's base, as Ctrl+Shift+0 does, without touching
+  the settings.
 
 Neither touches the theme's file.

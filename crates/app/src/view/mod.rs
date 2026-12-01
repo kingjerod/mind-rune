@@ -730,7 +730,7 @@ mod tests {
 
     #[test]
     fn no_text_is_taller_than_its_row_at_any_size() {
-        use mr_core::theme::{Base, Resolved};
+        use mr_core::theme::{Base, BuiltIn};
 
         use crate::theme;
         use crate::view::field;
@@ -765,7 +765,7 @@ mod tests {
         ];
         for size in 12..=16 {
             let size = size as f32;
-            let look = theme::look(Base::Dark, &Resolved::default(), size);
+            let look = theme::look(Base::Dark, BuiltIn::Slate.resolved(), size);
             for (scene, parts) in scenes {
                 let wide = if scene == "colours" {
                     (1800.0, 900.0)

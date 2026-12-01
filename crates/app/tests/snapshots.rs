@@ -10,10 +10,10 @@ use std::process::Command;
 /// then those with many sessions, the sidebar's menus, a stored session's, tiles side by side,
 /// the right panel beside them, the chips of an input box, the question whether to quit, a
 /// picture open large, the colours of sessions that are ready or need the user, the Deleted
-/// view with its questions, a task list open and folded and a choice box, and the window in a
-/// theme of the user's, as it is while the Appearance window shows that theme, also with the
-/// text at its largest. Each runs in the binary's own window size unless a size is given, as
-/// `--size` takes it.
+/// view with its questions, a task list open and folded and a choice box, the window in a theme
+/// of the user's, as it is while the Appearance window shows that theme, also with the text at
+/// its largest, and a conversation with plain Dark chosen for the dark side in place of Slate.
+/// Each runs in the binary's own window size unless a size is given, as `--size` takes it.
 const SCENES: &[(&str, Option<&str>)] = &[
     ("checking", None),
     ("signed-out", None),
@@ -65,6 +65,7 @@ const SCENES: &[(&str, Option<&str>)] = &[
     ("choices", None),
     ("theme-harbour", None),
     ("theme-large", None),
+    ("plain-dark", None),
 ];
 
 /// The Appearance window's scenes, taken with `--window appearance` in the window's own size:

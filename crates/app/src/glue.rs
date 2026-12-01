@@ -2656,7 +2656,8 @@ mod tests {
         Appearance::use_theme(&mut rt.state, &Choice::User("paper".into()));
         let (tray, told) = std::sync::mpsc::channel();
         rt.state.tray = Some(tray);
-        let built_in = crate::theme::kit(true).dots();
+        // Light's dots, which the theme's keys left out take theirs from.
+        let light = crate::theme::kit(false).dots();
         // The window is dark: the built-in dark theme's dots, which the tray has already.
         poll(&mut rt.state, 0.0, &mut Tx::default());
         assert_eq!(told.try_iter().count(), 0);
@@ -2669,7 +2670,7 @@ mod tests {
             said,
             [Dots {
                 ready: [0, 0, 255],
-                ..built_in
+                ..light
             }]
         );
     }

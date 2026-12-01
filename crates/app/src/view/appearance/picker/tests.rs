@@ -191,7 +191,10 @@ fn a_swatch_opens_the_picker_and_a_built_in_one_does_not() {
     assert_eq!(screen(&rt).picker, None);
     // Dark's swatches open nothing.
     click(&mut rt, "mr-theme-row-dark");
-    assert_eq!(selected(&rt), Choice::BuiltIn(mr_core::theme::Base::Dark));
+    assert_eq!(
+        selected(&rt),
+        Choice::BuiltIn(mr_core::theme::BuiltIn::Dark)
+    );
     click(&mut rt, &swatch(READY));
     assert!(!testkit::drawn(&rt, "mr-picker"));
     assert_eq!(screen(&rt).picker, None);
@@ -706,7 +709,9 @@ fn a_swatch_low_in_the_window_opens_the_picker_over_it() {
 
 #[test]
 fn scrolling_the_screen_shuts_the_picker() {
-    let mut rt = testkit::appearance_window("appearance-theme");
+    // A little taller than the window first opens, so the accent's swatch is wholly inside.
+    let (width, height) = appearance_window::SIZE;
+    let mut rt = testkit::appearance_window_sized("appearance-theme", (width, height + 40.0));
     let accent = ThemeKey::Accent;
     open(&mut rt, accent);
     let before = rect(&rt, &swatch(accent));

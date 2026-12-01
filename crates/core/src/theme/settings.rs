@@ -15,6 +15,8 @@ pub const TEXT_SIZES: (f32, f32) = (12.0, 16.0);
 pub const MAX_FONT: usize = 60;
 /// The most characters of a theme's file stem.
 const MAX_STEM: usize = 40;
+/// The stems of the built-in themes, which no theme's file may have.
+pub const RESERVED_STEMS: [&str; 3] = ["dark", "light", "slate"];
 /// The last number tried after a taken stem. A folder of themes holds far fewer files, so a
 /// free stem is found long before; the search ends here whatever `taken` says.
 const LAST_TRY: u32 = 9999;
@@ -44,7 +46,8 @@ pub struct Settings {
     pub mode: Mode,
     /// The file stem of the theme worn when light. None is the built-in Light.
     pub light: Option<String>,
-    /// The file stem of the theme worn when dark. None is the built-in Dark.
+    /// The file stem of the theme worn when dark. None is the built-in Slate, and `"dark"` is
+    /// the plain built-in Dark.
     pub dark: Option<String>,
     /// The family of the text. None is the app's own.
     pub text_font: Option<String>,
@@ -72,9 +75,9 @@ impl Settings {
     /// gives settings: a field that cannot be read is its default.
     pub fn from_value(value: &Value) -> Settings {
         let text = |field: &str| value.get(field).and_then(Value::as_str);
-        let stem = |field: &str| {
+        let stem = |field: &str, built_in: Option<&str>| {
             text(field)
-                .filter(|stem| is_file_stem(stem))
+                .filter(|&stem| is_file_stem(stem) || Some(stem) == built_in)
                 .map(str::to_owned)
         };
         let mode = match text("mode") {
@@ -84,8 +87,8 @@ impl Settings {
         };
         Settings {
             mode,
-            light: stem("light"),
-            dark: stem("dark"),
+            light: stem("light", None),
+            dark: stem("dark", Some("dark")),
             text_font: text("text_font").and_then(font_name),
             code_font: text("code_font").and_then(font_name),
             text_size: value
@@ -143,14 +146,13 @@ pub fn font_name(typed: &str) -> Option<String> {
 }
 
 /// Whether `stem` is one the app could have named a theme's file: 1 to 40 of `a` to `z`, `0`
-/// to `9` and `-`, and not `dark` or `light`, the built-in themes' own.
+/// to `9` and `-`, and none of [`RESERVED_STEMS`], the built-in themes' own.
 pub fn is_file_stem(stem: &str) -> bool {
     (1..=MAX_STEM).contains(&stem.len())
         && stem
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        && stem != "dark"
-        && stem != "light"
+        && !RESERVED_STEMS.contains(&stem)
 }
 
 /// The file stem for a theme named `name`, made of safe characters only and not `taken`: the
@@ -172,7 +174,7 @@ pub fn file_stem(name: &str, taken: impl Fn(&str) -> bool) -> String {
     let mut stem = cut(&stem, MAX_STEM).to_owned();
     if stem.is_empty() {
         stem = "theme".to_owned();
-    } else if stem == "dark" || stem == "light" {
+    } else if RESERVED_STEMS.contains(&stem.as_str()) {
         stem.push_str("-theme");
     }
     if !taken(&stem) {
@@ -385,6 +387,28 @@ mod tests {
         for kept in ["harbour-2", "dark-theme", "theme", "a", &"a".repeat(40)] {
             assert!(is_file_stem(kept), "{kept}");
         }
+    }
+
+    #[test]
+    fn slate_is_a_stem_no_theme_file_can_have() {
+        assert!(!is_file_stem("slate"));
+        assert!(is_file_stem("slate-2"));
+        assert_eq!(file_stem("Slate", |_| false), "slate-theme");
+        assert_eq!(file_stem("Dark", |_| false), "dark-theme");
+    }
+
+    #[test]
+    fn the_dark_side_may_name_plain_dark_and_nothing_else_built_in() {
+        let read = |v: serde_json::Value| Settings::from_value(&v);
+        assert_eq!(read(json!({"dark": "dark"})).dark.as_deref(), Some("dark"));
+        for dropped in ["slate", "light"] {
+            assert_eq!(read(json!({"dark": dropped})).dark, None, "{dropped}");
+        }
+        for dropped in ["dark", "light", "slate"] {
+            assert_eq!(read(json!({"light": dropped})).light, None, "{dropped}");
+        }
+        let plain_dark = read(json!({"dark": "dark"}));
+        assert_eq!(Settings::from_value(&plain_dark.to_value()), plain_dark);
     }
 
     #[test]
