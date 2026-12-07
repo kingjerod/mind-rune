@@ -381,9 +381,9 @@ fn files_line(id: ItemId, files: &[PathBuf], kit: &Kit) -> Option<El> {
 }
 
 /// Claude's reply: Markdown over the whole text so far, each finished code block with a copy
-/// button, and once the reply has finished, a copy button for its source beneath it.
+/// button. The reply itself has none: its text can be selected.
 fn reply(key: SessionKey, id: ItemId, markdown: &str, streaming: bool, look: &Arc<Look>) -> El {
-    let body = Markdown::new(markdown)
+    Markdown::new(markdown)
         .style(look.markdown.clone())
         .streaming(streaming)
         .selectable(true)
@@ -393,27 +393,7 @@ fn reply(key: SessionKey, id: ItemId, markdown: &str, streaming: bool, look: &Ar
         })
         .build(look)
         .key(format!("mr-reply-{}", id.0))
-        .w_full();
-    if streaming {
-        return body;
-    }
-    let copy = IconButton::new(look.glyph.copy)
-        .variant(IconButtonVariant::GhostMuted)
-        .help("Copy")
-        .on_press_tx(move |ui: &mut Ui, tx| {
-            glue::focus_tile(ui, key, false);
-            let item = find(ui, key, id);
-            if let Some(ItemBody::Reply { markdown, .. }) = item.map(|item| &item.body) {
-                tx.copy(markdown.clone());
-            }
-        })
-        .build(look)
-        .key(format!("mr-copy-{}", id.0));
-    col()
         .w_full()
-        .gap(4.0)
-        .child(body)
-        .child(rune::row().w_full().child(copy))
 }
 
 /// A code block of a reply, with a button at its top right that copies its text once the
@@ -1092,16 +1072,20 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_can_be_copied_as_its_source() {
+    fn only_a_replys_code_blocks_have_a_copy_button() {
         let mut rt = testkit::window("conversation");
-        let key = rt
+        let copies: Vec<String> = rt
             .elements()
             .into_iter()
+            .filter(|e| e.role == "button" && e.label.as_deref() == Some("Copy"))
             .filter_map(|e| e.key)
-            .find(|k| k.starts_with("mr-copy-"))
-            .unwrap();
-        testkit::click(&mut rt, &key);
-        assert!(testkit::clipboard(&rt).unwrap().contains("```rust"));
+            .collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert!(copies[0].starts_with("mr-code-copy-"), "{copies:?}");
+        testkit::click(&mut rt, &copies[0]);
+        let copied = testkit::clipboard(&rt).unwrap();
+        assert!(copied.starts_with("fn main() {"), "{copied}");
+        assert!(!copied.contains("What is in this folder"));
     }
 
     /// Emits a finished `Bash` call running `command` whose output is `output`.

@@ -32,6 +32,42 @@ use crate::view::{deleted, drag, folder};
 /// Rows and headers sit this far in from the list's sides, as the kit's do.
 const INSET: f32 = 8.0;
 
+/// How far a session's title starts past its group's name, as in a bulleted list.
+const PAST_NAME: f32 = 12.0;
+
+/// How far a group's sessions sit in from its header: past the disclosure's 12 and its gap of
+/// 4, and [`PAST_NAME`]. In the Deleted view, whose headers have no disclosure, [`PAST_NAME`].
+const INDENT: f32 = 16.0 + PAST_NAME;
+
+/// A group's name: a point larger than a session's title, at the medium weight.
+fn group_font(kit: &Kit) -> TextStyle {
+    TextStyle {
+        size: kit.ty.ui.size + 1.0,
+        weight: 500.0,
+        ..kit.ty.ui
+    }
+}
+
+/// The start of the key of the line that holds an indented one ([`indented`]).
+pub(super) const INDENTED: &str = "mr-indent-";
+
+/// `line`, one of a group's, keyed `key` and moved in `by` under its header, in a line of the
+/// list's keyed [`INDENTED`] and `key` ([`line_key`]): the line is the one the list keys, `key`
+/// the row or the "Show older" line inside it.
+fn indented(key: String, by: f32, line: El) -> El {
+    row().w_full().pl(by).child(line.key(key))
+}
+
+/// The key of a row of the list, which [`indented`] holds.
+fn row_key(model: &SidebarModel, s: usize, r: usize) -> String {
+    format!("mr-row-{}", model.sections[s].rows[r].key.0)
+}
+
+/// The key of a group's "Show older" line, which [`indented`] holds.
+fn older_key(model: &SidebarModel, s: usize) -> String {
+    format!("mr-older-{}", model.sections[s].id.key_text())
+}
+
 /// The sidebar's one menu. The kit keys its surface `mr-side-menu-menu` and its items
 /// `mr-side-menu-item{i}`.
 const MENU: &str = "mr-side-menu";
@@ -163,8 +199,8 @@ fn target_ring(color: Color, kit: &Kit) -> El {
 fn line_key(model: &SidebarModel, line: Line) -> String {
     match line {
         Line::Header(s) => header_key(&model.sections[s].id),
-        Line::Row(s, r) => format!("mr-row-{}", model.sections[s].rows[r].key.0),
-        Line::ShowOlder(s) => format!("mr-older-{}", model.sections[s].id.key_text()),
+        Line::Row(s, r) => format!("{INDENTED}{}", row_key(model, s, r)),
+        Line::ShowOlder(s) => format!("{INDENTED}{}", older_key(model, s)),
         Line::Loading => "mr-sessions-loading".into(),
         Line::OlderGroups => "mr-older-groups".into(),
         Line::NewGroup => "mr-new-group".into(),
@@ -188,7 +224,7 @@ fn build_line(ui: &Ui, line: Line, look: &Look) -> El {
         Line::Row(s, r) => {
             let row = &model.sections[s].rows[r];
             if ui.renaming == Some(Renaming::Row(row.key)) {
-                return renaming_row(ui, row, look);
+                return indented(row_key(model, s, r), INDENT, renaming_row(ui, row, look));
             }
             // The focused tile's row is the selected one, unless the arrow keys passed onto
             // another tile's; the other tiles' rows carry the hover fill at rest, so they read
@@ -214,19 +250,27 @@ fn build_line(ui: &Ui, line: Line, look: &Look) -> El {
                     built
                 }
             };
-            built
-                .on_key(choose(row.key))
-                .on_secondary_press(open_menu(MenuTarget::Row(row.key)))
-                .on_drag(drag::row(row.key))
+            indented(
+                row_key(model, s, r),
+                INDENT,
+                built
+                    .on_key(choose(row.key))
+                    .on_secondary_press(open_menu(MenuTarget::Row(row.key)))
+                    .on_drag(drag::row(row.key)),
+            )
         }
         Line::ShowOlder(s) => {
             let section = &model.sections[s];
             let id = section.id.clone();
-            press_line(format!("Show older ({})", section.older), look).on_press_tx(
-                move |ui: &mut Ui, _: &mut Tx| {
-                    let effects = ui.app.show_older(&id);
-                    glue::run(ui, effects);
-                },
+            indented(
+                older_key(model, s),
+                INDENT,
+                press_line(format!("Show older ({})", section.older), look).on_press_tx(
+                    move |ui: &mut Ui, _: &mut Tx| {
+                        let effects = ui.app.show_older(&id);
+                        glue::run(ui, effects);
+                    },
+                ),
             )
         }
         Line::Loading => muted_line("Loading sessions…", look),
@@ -263,7 +307,11 @@ fn build_line(ui: &Ui, line: Line, look: &Look) -> El {
 fn deleted_line(model: &SidebarModel, line: Line, kit: &Kit) -> El {
     match line {
         Line::Header(s) => deleted_header(&model.sections[s], kit),
-        Line::Row(s, r) => deleted_row(&model.sections[s].rows[r], kit),
+        Line::Row(s, r) => indented(
+            row_key(model, s, r),
+            PAST_NAME,
+            deleted_row(&model.sections[s].rows[r], kit),
+        ),
         _ => muted_line("Loading sessions…", kit),
     }
 }
@@ -296,7 +344,7 @@ fn deleted_header(section: &Section, kit: &Kit) -> El {
     let target = MenuTarget::DeletedGroup(section.id.clone());
     let name = text(section.name.clone())
         .key("mr-group-name")
-        .font(kit.ty.text_xsmall_medium)
+        .font(group_font(kit))
         .color(kit.c.text_muted)
         .truncate()
         .shrink()
@@ -572,18 +620,12 @@ fn header(ui: &Ui, section: &Section, look: &Look) -> El {
         look.glyph.triangle_down
     };
     let name = if renaming {
-        name_field(
-            &ui.rename,
-            RENAME,
-            "Group name",
-            look.ty.text_xsmall_medium,
-            look,
-        )
-        .focus_return("sidebar-list")
+        name_field(&ui.rename, RENAME, "Group name", group_font(look), look)
+            .focus_return("sidebar-list")
     } else {
         text(section.name.clone())
             .key("mr-group-name")
-            .font(look.ty.text_xsmall_medium)
+            .font(group_font(look))
             .color(c.text_muted)
             .truncate()
             .shrink()
@@ -1069,15 +1111,15 @@ mod tests {
     };
     use mr_core::{FromBackend, GroupId, Line, SessionKey};
 
-    use super::line_key;
+    use super::{INDENT, INSET, group_font, line_key};
     use rune::{Color, Key, Mods, PhysicalInput, Runtime};
 
     use super::super::conversation;
     use crate::demo::{self, RUNE_CLAUDE, SKETCHES};
     use crate::glue::{self, MenuTarget, Renaming, Ui};
     use crate::testkit::{
-        self, FINISHED, GARDEN, NEEDS_YOU, WEBSITE, WORKING, box_focused, columns, group_named,
-        group_of, tile_keys, titled,
+        self, CONTACT, FINISHED, GARDEN, NEEDS_YOU, WEBSITE, WORKING, box_focused, columns,
+        group_named, group_of, tile_keys, titled,
     };
     use crate::theme;
 
@@ -1221,6 +1263,36 @@ mod tests {
                 "Older groups (2)",
             ]
         );
+    }
+
+    #[test]
+    fn a_groups_sessions_sit_in_past_its_name_and_its_name_is_larger() {
+        let rt = testkit::window("sessions");
+        let header = header_of(&GroupId::Folder(WEBSITE.into()));
+        let inside = |key: &str| {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key) && e.path.contains(&header))
+                .unwrap_or_else(|| panic!("no {key} in {header}"))
+        };
+        let (arrow, name) = (inside("mr-disclosure"), inside("mr-group-name"));
+        let contact = testkit::rect(&rt, &row(titled(&rt, CONTACT))).unwrap();
+        let head = testkit::rect(&rt, &header).unwrap();
+        assert_eq!(arrow.rect[0], head[0] + INSET, "the arrow is at the left");
+        assert!(name.rect[0] > arrow.rect[0], "the name follows it");
+        assert_eq!(contact[0], head[0] + INDENT, "the row is moved in");
+        assert_eq!(
+            contact[0] + contact[2],
+            head[0] + head[2],
+            "and ends where it did"
+        );
+        assert_eq!(
+            contact[0] + INSET,
+            name.rect[0] + 12.0,
+            "its title is past the name"
+        );
+        let look = theme::kit(true);
+        assert_eq!(group_font(look).size, look.ty.ui.size + 1.0);
     }
 
     #[test]

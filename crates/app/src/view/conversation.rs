@@ -126,7 +126,10 @@ fn build_row(ui: &Ui, key: SessionKey, item: &Item, look: &Arc<Look>) -> El {
     // The row's own key is the list's (`items::row_key`), which Rune gives every row it builds.
     memo(id.clone(), items::version(ui, key, item, look), move || {
         #[cfg(test)]
-        ROW_BUILDS.with(|builds| *builds.borrow_mut().entry(key).or_default() += 1);
+        {
+            ROW_BUILDS.with(|builds| *builds.borrow_mut().entry(key).or_default() += 1);
+            ROWS_BUILT.with(|built| *built.borrow_mut().entry(id.clone()).or_default() += 1);
+        }
         items::row(ui, key, item, look).key(id)
     })
 }
@@ -137,6 +140,16 @@ thread_local! {
     /// own.
     static ROW_BUILDS: std::cell::RefCell<std::collections::HashMap<SessionKey, usize>> =
         std::cell::RefCell::new(std::collections::HashMap::new());
+    /// How many times each memoised row, by its memo's name, was built on this thread.
+    static ROWS_BUILT: std::cell::RefCell<std::collections::HashMap<String, usize>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// How many times a memoised row of any session was built again after its first build, on
+/// this thread. A row first built as it comes into view does not count.
+#[cfg(test)]
+pub(crate) fn rows_built_again() -> usize {
+    ROWS_BUILT.with(|built| built.borrow().values().map(|n| n - 1).sum())
 }
 
 /// How many memoised rows of `key`'s session have been built, rather than reused, on this

@@ -25,6 +25,9 @@ pub struct Saved {
     pub groups: Vec<Group>,
     /// Where sessions were placed, by the agent's id.
     pub placed: Vec<(SessionId, GroupId)>,
+    /// For each session moved since its last message, by the agent's id: the group that message
+    /// still counts for in the order of the groups, and the session's last activity when moved.
+    pub counted: Vec<(SessionId, GroupId, i64)>,
     /// The number the next custom group gets.
     pub next_custom: u64,
     /// The folders new sessions started in, the latest first.
@@ -278,6 +281,11 @@ mod tests {
                 },
             ],
             placed: vec![(SessionId("a1".into()), GroupId::Custom(2))],
+            counted: vec![(
+                SessionId("a1".into()),
+                GroupId::Folder("/home/alex/project".into()),
+                1_799_000_000,
+            )],
             next_custom: 3,
             recent_folders: vec!["/home/alex/project".into(), "/home/alex/notes".into()],
             shown: Some(SessionId("a1".into())),
@@ -312,7 +320,7 @@ mod tests {
     }
 
     /// How [`sample`] is written, as the window keeps it under its settings key.
-    const SAMPLE_JSON: &str = r#"{"version":1,"groups":[{"id":{"Custom":2},"name":"Side projects","collapsed":false,"hidden":false,"deleted_unix":null},{"id":{"Folder":"/home/alex/project"},"name":"Parser","collapsed":true,"hidden":false,"deleted_unix":null}],"placed":[["a1",{"Custom":2}]],"next_custom":3,"recent_folders":["/home/alex/project","/home/alex/notes"],"shown":"a1","tiles":[{"id":"a1","share":1.5,"below":{"id":"a2","split":0.25}},{"id":"b1","share":0.5,"below":null}],"sidebar_width":300.0,"sidebar_collapsed":false,"closed_by_app":[["a1",1800000000]],"names":[["b1","Garden"]],"remote_for_new":true,"panel_width":360.0,"panel_open":true,"deleted":[{"id":"c1","at_unix":1799900000,"seen_unix":1799800000}]}"#;
+    const SAMPLE_JSON: &str = r#"{"version":1,"groups":[{"id":{"Custom":2},"name":"Side projects","collapsed":false,"hidden":false,"deleted_unix":null},{"id":{"Folder":"/home/alex/project"},"name":"Parser","collapsed":true,"hidden":false,"deleted_unix":null}],"placed":[["a1",{"Custom":2}]],"counted":[["a1",{"Folder":"/home/alex/project"},1799000000]],"next_custom":3,"recent_folders":["/home/alex/project","/home/alex/notes"],"shown":"a1","tiles":[{"id":"a1","share":1.5,"below":{"id":"a2","split":0.25}},{"id":"b1","share":0.5,"below":null}],"sidebar_width":300.0,"sidebar_collapsed":false,"closed_by_app":[["a1",1800000000]],"names":[["b1","Garden"]],"remote_for_new":true,"panel_width":360.0,"panel_open":true,"deleted":[{"id":"c1","at_unix":1799900000,"seen_unix":1799800000}]}"#;
 
     #[test]
     fn a_saved_state_survives_a_round_trip() {

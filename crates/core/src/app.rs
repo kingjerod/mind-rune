@@ -6134,11 +6134,12 @@ mod tests {
         app.collapse_group(&notes(), true);
         let _ = app.settle();
         let before = layout(&app);
+        // A new group comes first, and moving a session into it moves it nowhere.
         assert_eq!(
             before,
             vec![
-                (project(), "Parser".into(), false, vec![id("a1")]),
                 (side.clone(), "Side projects".into(), false, vec![id("a2")]),
+                (project(), "Parser".into(), false, vec![id("a1")]),
                 (notes(), "notes".into(), true, vec![id("b1")]),
             ]
         );

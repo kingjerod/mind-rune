@@ -2918,7 +2918,9 @@ mod tests {
         };
         let before = first(&rt);
         assert_ne!(before.0, "Line 200 of a", "scrolled up");
-        let rows = conversation::all_row_builds();
+        // Rows coming into view as the tile's height changes are built for the first time;
+        // none already built is built again.
+        let rows = conversation::rows_built_again();
         stack(&mut rt, a, b);
         assert_eq!(tile_keys(&rt), vec![b, a, c]);
         assert_placed(&rt);
@@ -2929,7 +2931,11 @@ mod tests {
             (after.1 - before.1).abs() < 0.5,
             "{before:?}, then {after:?}"
         );
-        assert_eq!(conversation::all_row_builds(), rows, "no conversation row");
+        assert_eq!(
+            conversation::rows_built_again(),
+            rows,
+            "no conversation row"
+        );
     }
 
     /// Types "A draft" in `key`'s box, focused by a click on its text as a person does.

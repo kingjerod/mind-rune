@@ -82,6 +82,12 @@ pub struct Groups {
     placed: HashMap<SessionId, GroupId>,
     /// Where sessions with no id yet were placed, by key.
     placed_by_key: HashMap<SessionKey, GroupId>,
+    /// For a session moved since its last message, by the agent's id: the group its last
+    /// message still counts for in the order of the groups, and its `last_active_unix` when it
+    /// was moved. A newer message counts for the group it is in. See [`Groups::counts_for`].
+    counted: HashMap<SessionId, (GroupId, i64)>,
+    /// The same, for sessions with no id yet, by key.
+    counted_by_key: HashMap<SessionKey, (GroupId, i64)>,
     /// The groups asked to list their old sessions too, in this run.
     showing_older: HashSet<GroupId>,
     older_groups_open: bool,
@@ -110,6 +116,12 @@ impl Groups {
             .filter(|(_, group)| groups.exists(group))
             .cloned()
             .collect();
+        groups.counted = saved
+            .counted
+            .iter()
+            .filter(|(_, group, _)| groups.exists(group))
+            .map(|(id, group, at)| (id.clone(), (group.clone(), *at)))
+            .collect();
         let highest = groups
             .records
             .keys()
@@ -125,8 +137,9 @@ impl Groups {
 
     /// Writes what is kept of the groups between runs into `saved`: the records, custom groups
     /// first by number and then folder groups by path; the placements by id, ordered by id; and
-    /// the number the next custom group gets. Placements by key, and what is asked for only in
-    /// this run (old sessions listed, older groups open), are not kept.
+    /// the groups moved sessions still count for, ordered by id; and the number the next custom
+    /// group gets. Placements by key, and what is asked for only in this run (old sessions
+    /// listed, older groups open), are not kept.
     pub fn save_into(&self, saved: &mut Saved) {
         let mut records: Vec<Group> = self.records.values().cloned().collect();
         records.sort_by(|a, b| by_id(&a.id, &b.id));
@@ -136,8 +149,15 @@ impl Groups {
             .map(|(id, group)| (id.clone(), group.clone()))
             .collect();
         placed.sort_by(|(a, _), (b, _)| a.0.cmp(&b.0));
+        let mut counted: Vec<(SessionId, GroupId, i64)> = self
+            .counted
+            .iter()
+            .map(|(id, (group, at))| (id.clone(), group.clone(), *at))
+            .collect();
+        counted.sort_by(|(a, _, _), (b, _, _)| a.0.cmp(&b.0));
         saved.groups = records;
         saved.placed = placed;
+        saved.counted = counted;
         saved.next_custom = self.last_custom + 1;
     }
 
@@ -151,6 +171,22 @@ impl Groups {
         match placed {
             Some(group) if self.exists(group) => group.clone(),
             _ => GroupId::Folder(entry.session.folder.clone()),
+        }
+    }
+
+    /// The group `entry`'s last message counts for in the order of the groups: the group it was
+    /// in when it was last moved, while it has had no newer message and that group exists, else
+    /// the group it is in. So moving a session moves no group up or down; a message does.
+    pub fn counts_for(&self, entry: &Entry) -> GroupId {
+        let counted = match &entry.session.id {
+            Some(id) => self.counted.get(id),
+            None => self.counted_by_key.get(&entry.key),
+        };
+        match counted {
+            Some((group, at)) if entry.last_active_unix <= *at && self.exists(group) => {
+                group.clone()
+            }
+            _ => self.group_of(entry),
         }
     }
 
@@ -213,6 +249,10 @@ impl Groups {
         self.placed.retain(|_, group| group != id);
         self.placed_by_key.retain(|_, group| group != id);
         if matches!(id, GroupId::Custom(_)) {
+            self.counted.retain(|_, (group, _)| group != id);
+            self.counted_by_key.retain(|_, (group, _)| group != id);
+        }
+        if matches!(id, GroupId::Custom(_)) {
             self.showing_older.remove(id);
         }
     }
@@ -257,6 +297,8 @@ impl Groups {
         self.version += 1;
         self.placed.remove(id);
         self.placed_by_key.remove(&key);
+        self.counted.remove(id);
+        self.counted_by_key.remove(&key);
     }
 
     /// Marks the custom group `id` deleted since `at_unix`, or not deleted. A folder's group
@@ -269,11 +311,28 @@ impl Groups {
     }
 
     /// Puts `entry`'s session in `group`, when that group exists. In its own folder's group it
-    /// needs no placement.
+    /// needs no placement. Its last message goes on counting for the group it counted for
+    /// ([`Groups::counts_for`]), unless that is `group`.
     pub fn place(&mut self, entry: &Entry, group: &GroupId) {
         self.version += 1;
         if !self.exists(group) {
             return;
+        }
+        let counts_for = self.counts_for(entry);
+        let counted = (*group != counts_for).then_some((counts_for, entry.last_active_unix));
+        match (&entry.session.id, counted) {
+            (Some(id), Some(counted)) => {
+                self.counted.insert(id.clone(), counted);
+            }
+            (Some(id), None) => {
+                self.counted.remove(id);
+            }
+            (None, Some(counted)) => {
+                self.counted_by_key.insert(entry.key, counted);
+            }
+            (None, None) => {
+                self.counted_by_key.remove(&entry.key);
+            }
         }
         self.placed_by_key.remove(&entry.key);
         let home = matches!(group, GroupId::Folder(path) if *path == entry.session.folder);
@@ -297,6 +356,9 @@ impl Groups {
         if let Some(group) = self.placed_by_key.remove(&key) {
             self.placed.insert(id.clone(), group);
         }
+        if let Some(counted) = self.counted_by_key.remove(&key) {
+            self.counted.insert(id.clone(), counted);
+        }
     }
 
     /// The session known by `old` is known by `new` now: its placement follows it.
@@ -304,6 +366,9 @@ impl Groups {
         self.version += 1;
         if let Some(group) = self.placed.remove(old) {
             self.placed.insert(new.clone(), group);
+        }
+        if let Some(counted) = self.counted.remove(old) {
+            self.counted.insert(new.clone(), counted);
         }
     }
 
@@ -509,6 +574,15 @@ pub fn sidebar_model(
             building.insert(id.clone(), Building::new(id, groups, view));
         }
     }
+    // A group's place is its newest message's: one sent in it, or in a session moved out of it
+    // since. In the Deleted view, the deletions'.
+    if !deleted_view {
+        for entry in sessions.iter().filter(|entry| entry.deleted.is_none()) {
+            if let Some(section) = building.get_mut(&groups.counts_for(entry)) {
+                section.newest = section.newest.max(Some(entry.last_active_unix));
+            }
+        }
+    }
     let mut building: Vec<Building> = building.into_values().collect();
     building.sort_by(Building::order);
 
@@ -591,7 +665,8 @@ struct Building {
     /// when it was deleted.
     rows: Vec<(i64, Row)>,
     older: usize,
-    /// The newest time among its entries; in the Deleted view, also when the group was deleted.
+    /// The time that places it: the newest message that counts for it ([`Groups::counts_for`]);
+    /// in the Deleted view, the newest deletion among its entries, or when it was deleted.
     newest: Option<i64>,
     /// It holds a session from another folder, as a folder group.
     guests: bool,
@@ -620,7 +695,9 @@ impl Building {
             .filter(|_| self.view == SidebarView::Deleted)
             .map(|deleted| deleted.at_unix);
         let time = deleted_at.unwrap_or(entry.last_active_unix);
-        self.newest = self.newest.max(Some(time));
+        if self.view == SidebarView::Deleted {
+            self.newest = self.newest.max(Some(time));
+        }
         let home = match &self.id {
             GroupId::Folder(path) => *path == entry.session.folder,
             GroupId::Custom(_) => false,
@@ -1082,6 +1159,81 @@ mod tests {
         let model_now = model(&sessions, &groups);
         assert_eq!(names(&model_now), vec!["rune_claude", "notes"]);
         assert_eq!(keys(&model_now.sections[0]), vec![a1, a2, a3]);
+    }
+
+    #[test]
+    fn moving_a_session_moves_no_group_and_its_next_message_does() {
+        const GARDEN: &str = "/home/alex/garden";
+        let mut sessions = Sessions::default();
+        let a1 = stored(&mut sessions, "a1", MINDRUNE, 100);
+        stored(&mut sessions, "a2", MINDRUNE, 400);
+        stored(&mut sessions, "b1", NOTES, 200);
+        stored(&mut sessions, "c1", GARDEN, 300);
+        let mut groups = Groups::default();
+        let order = ["rune_claude", "notes", "garden"];
+        assert_eq!(names(&model(&sessions, &groups)), order);
+
+        groups.place(entry(&sessions, a1), &folder(GARDEN));
+        let moved = model(&sessions, &groups);
+        assert_eq!(names(&moved), order, "nothing moves");
+        assert!(keys(section(&moved, &folder(GARDEN))).contains(&a1));
+
+        sessions.get_mut(a1).unwrap().last_active_unix = NOW - 10;
+        // Its older message no longer counts for rune_claude, which falls behind notes.
+        let sent = ["garden", "notes", "rune_claude"];
+        assert_eq!(
+            names(&model(&sessions, &groups)),
+            sent,
+            "a message moves its group"
+        );
+
+        groups.place(entry(&sessions, a1), &folder(MINDRUNE));
+        assert_eq!(
+            names(&model(&sessions, &groups)),
+            sent,
+            "moving it back moves nothing"
+        );
+    }
+
+    #[test]
+    fn a_group_emptied_by_a_move_keeps_its_place() {
+        let mut sessions = Sessions::default();
+        let a1 = stored(&mut sessions, "a1", MINDRUNE, 100);
+        stored(&mut sessions, "b1", NOTES, 200);
+        let mut groups = Groups::default();
+        let side = groups.create("Side");
+        groups.place(entry(&sessions, a1), &side);
+        sessions.get_mut(a1).unwrap().last_active_unix = NOW - 10;
+        let order = ["Side", "notes"];
+        assert_eq!(names(&model(&sessions, &groups)), order);
+
+        groups.place(entry(&sessions, a1), &folder(NOTES));
+        let emptied = model(&sessions, &groups);
+        assert_eq!(names(&emptied), order, "still second to none");
+        assert!(section(&emptied, &side).rows.is_empty());
+        // Once the moved session's message no longer counts for it, it is an empty group.
+        groups.ungroup(&side);
+        assert_eq!(groups.counts_for(entry(&sessions, a1)), folder(NOTES));
+    }
+
+    #[test]
+    fn what_a_moved_session_counts_for_is_kept_between_runs() {
+        let mut sessions = Sessions::default();
+        let a1 = stored(&mut sessions, "a1", MINDRUNE, 100);
+        stored(&mut sessions, "a2", MINDRUNE, 300);
+        stored(&mut sessions, "b1", NOTES, 200);
+        let mut groups = Groups::default();
+        groups.place(entry(&sessions, a1), &folder(NOTES));
+        let before = names(&model(&sessions, &groups))
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        assert_eq!(before, ["rune_claude", "notes"]);
+        let mut saved = Saved::default();
+        groups.save_into(&mut saved);
+        let again = Groups::restored(&saved);
+        assert_eq!(names(&model(&sessions, &again)), before);
+        assert_eq!(again.counts_for(entry(&sessions, a1)), folder(MINDRUNE));
     }
 
     #[test]

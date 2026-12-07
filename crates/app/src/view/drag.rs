@@ -229,8 +229,10 @@ fn answer(ui: &mut Ui, key: SessionKey, at: [f32; 2], path: Option<&str>) {
 pub fn group_of_path(ui: &Ui, path: &str) -> Option<GroupId> {
     let mut segments = path.split('/');
     segments.find(|segment| *segment == LIST)?;
-    // Unkeyed elements between (`#n`) are not lines, as Rune's own key paths skip them.
+    // Unkeyed elements between (`#n`) are not lines, as Rune's own key paths skip them; an
+    // indented line holds the row or "Show older" line it is keyed after (`sidebar::indented`).
     let line = segments.find(|segment| !segment.starts_with('#'))?;
+    let line = line.strip_prefix(super::sidebar::INDENTED).unwrap_or(line);
     let model = &ui.app.sidebar;
     if model.view == SidebarView::Deleted {
         return None;
@@ -2637,13 +2639,19 @@ mod tests {
         };
         let before = first(&rt);
         assert_ne!(before.0, "Line 200 of a", "scrolled up");
-        let rows = conversation::all_row_builds();
+        // Rows coming into view as the tile's height changes are built for the first time;
+        // none already built is built again.
+        let rows = conversation::rows_built_again();
         let to = in_tile(&rt, c, 0.5, 0.75);
         hold_header(&mut rt, a, to);
         testkit::release(&mut rt);
         testkit::step(&mut rt);
         assert_eq!(columns(&rt), vec![vec![b], vec![c, a]]);
-        assert_eq!(conversation::all_row_builds(), rows, "no conversation row");
+        assert_eq!(
+            conversation::rows_built_again(),
+            rows,
+            "no conversation row"
+        );
         assert_eq!(rt.scroll_at_bottom(&scroll), Some(false));
         let after = first(&rt);
         assert_eq!(after.0, before.0, "the same line first");

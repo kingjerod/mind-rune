@@ -1194,6 +1194,12 @@ fn sessions_with(ui: &mut Ui, extra: &[(&str, &str, &str, i64)]) {
     glue::run(ui, effects);
     let effects = ui.app.move_session(garden, &side);
     glue::run(ui, effects);
+    // Its last message was sent there, after the move: the group takes its place by it.
+    ui.app
+        .sessions
+        .get_mut(garden)
+        .expect("the stored session is listed")
+        .last_active_unix += 1;
     let effects = ui
         .app
         .collapse_group(&GroupId::Folder(SKETCHES.into()), true);
