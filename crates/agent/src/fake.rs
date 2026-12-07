@@ -1,8 +1,8 @@
 //! A scripted `Agent` for tests. Time is virtual: nothing is delivered until
 //! the test calls `advance`, and then in order of due time.
 //!
-//! It keeps the contract the real adapter keeps: `Started` (with a fixed list
-//! of two made-up models) first and `EffortChanged` after it, a new id for a
+//! It keeps the contract the real adapter keeps: `Started` (with a list of two
+//! made-up models, unless `set_models` gives others) first and `EffortChanged` after it, a new id for a
 //! fork and the old one for a plain resume, and `Exited` after `Close`, with
 //! every later command refused.
 //! Like the real adapter it also refuses an `Answer` whose request is not
@@ -86,6 +86,10 @@ struct Inner {
     removed: Vec<SessionId>,
     /// The detail every `remove_session` fails with, until a test allows removals again.
     remove_failure: Option<String>,
+    /// The models every session offers, the first being the one started when none is asked.
+    models: Vec<ModelOption>,
+    /// The effort level a session that takes levels starts at when none is asked.
+    effort: String,
 }
 
 impl Inner {
@@ -164,6 +168,8 @@ impl FakeAgent {
                 image_failure: None,
                 removed: Vec::new(),
                 remove_failure: None,
+                models: fake_models(),
+                effort: "medium".into(),
             })),
             resumed: Arc::new(Condvar::new()),
         }
@@ -199,6 +205,14 @@ impl FakeAgent {
     /// of the session given to `set_sessions`.
     pub fn set_last_active(&self, id: &SessionId, unix: Option<i64>) {
         self.lock().last_active.insert(id.clone(), unix);
+    }
+
+    /// The models every session opened from now on offers, the first being the one started
+    /// when none is asked, and the level one that takes levels starts at when none is asked.
+    pub fn set_models(&self, models: Vec<ModelOption>, effort: &str) {
+        let mut inner = self.lock();
+        inner.models = models;
+        inner.effort = effort.into();
     }
 
     /// Queue one scripted reply; each `Send` consumes the oldest.
@@ -454,14 +468,19 @@ impl Agent for FakeAgent {
                 agent: self.clone(),
             }));
         }
-        let models = fake_models();
-        let asked = spec.model.as_deref().unwrap_or("default");
-        let option = models.iter().find(|option| option.id == asked);
-        let model = option.map_or_else(|| asked.to_string(), |option| option.resolved.clone());
-        // A model that takes levels starts at the one asked for, else at `medium`.
+        let models = inner.models.clone();
+        let option = match spec.model.as_deref() {
+            Some(asked) => models.iter().find(|option| option.id == asked),
+            None => models.first(),
+        };
+        let model = option.map_or_else(
+            || spec.model.clone().unwrap_or_default(),
+            |option| option.resolved.clone(),
+        );
+        // A model that takes levels starts at the one asked for, else at the fake's own.
         let effort = option
             .filter(|option| !option.effort_levels.is_empty())
-            .map(|_| spec.effort.unwrap_or_else(|| "medium".into()));
+            .map(|_| spec.effort.unwrap_or_else(|| inner.effort.clone()));
         let info = SessionInfo {
             id: id.clone(),
             folder: spec.folder,
@@ -1098,6 +1117,36 @@ mod tests {
             fake.sent()
                 .iter()
                 .any(|(_, c)| *c == SessionCommand::SetEffort("high".into()))
+        );
+    }
+
+    #[test]
+    fn set_models_changes_what_a_session_offers_and_starts_on() {
+        let fake = FakeAgent::new();
+        let option = |id: &str| ModelOption {
+            id: id.into(),
+            name: id.into(),
+            resolved: format!("{id}-full"),
+            stands_for: None,
+            auto_mode: true,
+            effort_levels: vec!["low".into(), "high".into()],
+        };
+        fake.set_models(vec![option("one"), option("two")], "high");
+        let (plain, sink) = collect();
+        fake.open(StartSpec::new("/p"), sink).unwrap();
+        let (asked, sink) = collect();
+        let mut spec = StartSpec::new("/p");
+        spec.model = Some("two".into());
+        fake.open(spec, sink).unwrap();
+        fake.advance(0.0);
+        let info = started(&plain);
+        assert_eq!(info.models, vec![option("one"), option("two")]);
+        assert_eq!(info.model, "one-full");
+        assert_eq!(started(&asked).model, "two-full");
+        let effort = plain.lock().unwrap().get(1).cloned();
+        assert_eq!(
+            effort,
+            Some(SessionEvent::EffortChanged(Some("high".into())))
         );
     }
 

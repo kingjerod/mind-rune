@@ -12,7 +12,8 @@ use std::process::Command;
 /// picture open large, the colours of sessions that are ready or need the user, the Deleted
 /// view with its questions, a task list open and folded and a choice box, the window in a theme
 /// of the user's, as it is while the Appearance window shows that theme, also with the text at
-/// its largest, and a conversation with plain Dark chosen for the dark side in place of Slate.
+/// its largest, a conversation with plain Dark chosen for the dark side in place of Slate, and
+/// the README's screenshots.
 /// Each runs in the binary's own window size unless a size is given, as `--size` takes it.
 const SCENES: &[(&str, Option<&str>)] = &[
     ("checking", None),
@@ -66,6 +67,12 @@ const SCENES: &[(&str, Option<&str>)] = &[
     ("theme-harbour", None),
     ("theme-large", None),
     ("plain-dark", None),
+    // The README's screenshots, which `scripts/readme-screenshots.sh` takes.
+    ("readme-tiles", Some(WIDE)),
+    ("readme-panel", Some(WIDE)),
+    ("readme-tasks", None),
+    ("readme-four", Some(WIDE)),
+    ("readme-four-plain-dark", Some(WIDE)),
 ];
 
 /// The Appearance window's scenes, taken with `--window appearance` in the window's own size:
@@ -111,6 +118,7 @@ const ARRIVING: &[(&str, &str)] = &[
     ("tasks", "mr-tasks-"),
     ("tasks-folded", "mr-tasks-"),
     ("choices", "mr-choices-"),
+    ("readme-tasks", "mr-tasks-"),
 ];
 
 /// The scenes that move after the first frame with nothing arriving, with the key of the part

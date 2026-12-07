@@ -30,6 +30,8 @@ use mr_core::{
 use rune::prefs::Prefs;
 use rune::{PointerPress, TextEdit};
 
+mod readme;
+
 use crate::appearance::fonts::Fonts;
 use crate::appearance::{self, Appearance, Host, Stored};
 use crate::appearance_window::Link;
@@ -75,9 +77,15 @@ fn ui_in(folder: Option<&str>) -> Ui {
 /// [`ui_in`], with the settings `prefs` holds: what a last run kept, say. Only tests call it
 /// with their own.
 pub(crate) fn ui_with(folder: Option<&str>, prefs: Prefs) -> Ui {
+    ui_as("alex", "/home/alex", folder, prefs)
+}
+
+/// A window state over a `FakeAgent` signed in as `name` on the Max plan, whose home folder is
+/// `home`, started in `folder`.
+fn ui_as(name: &str, home: &str, folder: Option<&str>, prefs: Prefs) -> Ui {
     let fake = FakeAgent::new();
     fake.set_account(Account::SignedIn {
-        name: "alex".into(),
+        name: name.into(),
         plan: Some("Max".into()),
         full_login: true,
     });
@@ -86,7 +94,7 @@ pub(crate) fn ui_with(folder: Option<&str>, prefs: Prefs) -> Ui {
     let launch = Launch {
         folder: folder.map(Into::into),
         look: false,
-        home: "/home/alex".into(),
+        home: home.into(),
         ..Launch::default()
     };
     let mut ui = Ui::new(Arc::new(fake.clone()), Some(fake), launch, prefs, false);
@@ -179,6 +187,11 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("theme-harbour", theme_harbour),
     ("theme-large", theme_large),
     ("plain-dark", plain_dark),
+    ("readme-tiles", readme::tiles),
+    ("readme-panel", readme::panel),
+    ("readme-tasks", readme::tasks),
+    ("readme-four", readme::four),
+    ("readme-four-plain-dark", readme::four_plain_dark),
 ];
 
 /// Replaces the state with a fresh demo state.
@@ -629,6 +642,11 @@ fn task_now(id: &str, status: TaskStatus) -> SessionEvent {
 /// minute later, as in `working`.
 fn tasks(ui: &mut Ui) {
     empty(ui);
+    tasks_turn(ui);
+}
+
+/// The `tasks` scene's turn, in the focused session, which has nothing said yet.
+fn tasks_turn(ui: &mut Ui) {
     let command = |id: &str, command: &str| {
         let detail = ToolDetail::Command {
             command: command.into(),
@@ -1708,6 +1726,13 @@ fn panel(ui: &mut Ui) {
     tiles(ui);
     let first = ui.app.tiles.columns()[0].top;
     focus_tile(ui, first);
+    changed_four_files(ui, first, FOLDER, "/home/alex/notes/parser.md");
+}
+
+/// The `panel` scene's turn in `first`'s session, opened in `folder`, which changes four files,
+/// the last `notes`, outside the folder; then the panel opens on it with its context's breakdown
+/// and the branch `main`.
+fn changed_four_files(ui: &mut Ui, first: SessionKey, folder: &str, notes: &str) {
     let edit = |id: &str, path: &str, old: &str, new: &str| {
         let detail = ToolDetail::FileEdit {
             path: path.into(),
@@ -1717,26 +1742,26 @@ fn panel(ui: &mut Ui) {
         [tool(id, "Edit", detail), done(id, "The file was updated.")]
     };
     let write = ToolDetail::FileWrite {
-        path: format!("{FOLDER}/tests/errors.rs"),
+        path: format!("{folder}/tests/errors.rs"),
         content: (1..=12).map(|n| format!("// case {n}\n")).collect(),
     };
     let mut steps = vec![SessionEvent::TurnStarted];
     steps.extend(edit(
         "e1",
-        &format!("{FOLDER}/src/parser.rs"),
+        &format!("{folder}/src/parser.rs"),
         "    Err(Error::new(message))\n",
         "    let at = self.position();\n    Err(Error::new(message).at(at.line, at.column))\n",
     ));
     steps.extend(edit(
         "e2",
-        &format!("{FOLDER}/src/error.rs"),
+        &format!("{folder}/src/error.rs"),
         "pub struct Error {\n    message: String,\n}\n",
         "pub struct Error {\n    message: String,\n    line: usize,\n    column: usize,\n}\n",
     ));
     steps.extend([tool("w1", "Write", write), done("w1", "File created.")]);
     steps.extend(edit(
         "e3",
-        "/home/alex/notes/parser.md",
+        notes,
         "",
         "Errors name their line and column.\nEach one has a test in tests/errors.rs.\n",
     ));
@@ -1766,7 +1791,7 @@ fn panel(ui: &mut Ui) {
     });
     // What the library thread would answer for a repository on `main`.
     let branch = FromBackend::Branch {
-        folder: FOLDER.into(),
+        folder: folder.into(),
         branch: Some(Branch::Named("main".into())),
     };
     let effects = ui.app.receive(branch, ui.fake_time);
